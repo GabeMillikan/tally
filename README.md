@@ -41,7 +41,7 @@ npm test        # unit tests (crypto, stats, limits)
 
 1. In [Google Cloud Console](https://console.cloud.google.com/apis/credentials), configure the OAuth consent screen (External). No scopes beyond the defaults are needed. Publish it so anyone can sign in.
 2. Create an **OAuth client ID** of type *Web application*, with authorized redirect URIs:
-   - `https://counter.gabemillikan.com/auth/callback`
+   - `https://tally.gabemillikan.com/auth/callback`
    - `http://localhost:5173/auth/callback` (optional, for local testing with real Google sign-in)
 3. Put the client ID in `wrangler.jsonc` under `vars.GOOGLE_CLIENT_ID`, and set the secret:
    ```sh

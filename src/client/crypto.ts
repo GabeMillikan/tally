@@ -8,7 +8,7 @@
 // devices that already hold the data key keep working.
 
 const PBKDF2_ITERATIONS = 600_000;
-const PASSWORD_CONTEXT = "usage-logger/v1:";
+const PASSWORD_CONTEXT = "tally/v1:";
 
 /** The data key, wrapped with a password-derived key. Serialized as JSON and stored on the server. */
 export interface WrappedKey {

@@ -1,9 +1,9 @@
 {
   "$schema": "node_modules/wrangler/config-schema.json",
-  "name": "counter",
+  "name": "tally",
   "main": "src/worker/index.ts",
   "compatibility_date": "2026-11-01",
-  "routes": [{ "pattern": "counter.gabemillikan.com", "custom_domain": true }],
+  "routes": [{ "pattern": "tally.gabemillikan.com", "custom_domain": true }],
   "workers_dev": false,
   "observability": { "enabled": true },
   "assets": {
@@ -17,8 +17,8 @@
   "d1_databases": [
     {
       "binding": "DB",
-      "database_name": "counter-db",
-      "database_id": "4ad632bf-dd9e-427a-bb35-5ef9557a784d",
+      "database_name": "tally-db",
+      "database_id": "ec72a4f9-8063-4797-8af7-604454d77c6f",
       "migrations_dir": "migrations"
     }
   ]

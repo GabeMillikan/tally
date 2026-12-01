@@ -125,7 +125,7 @@ async function put(changes: { id: string; data: RecordData | null }[]): Promise<
 // Startup, sign-in and unlock
 
 export async function boot(): Promise<void> {
-  db = await openDB("usage-logger", 1, {
+  db = await openDB("tally", 1, {
     upgrade(database) {
       database.createObjectStore("records", { keyPath: "id" });
       database.createObjectStore("meta");

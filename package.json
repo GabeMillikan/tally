@@ -1,5 +1,5 @@
 {
-  "name": "usage-logger",
+  "name": "tally",
   "private": true,
   "type": "module",
   "scripts": {
@@ -8,8 +8,8 @@
     "preview": "npm run build && vite preview",
     "check": "tsc --noEmit -p tsconfig.json && tsc --noEmit -p tsconfig.worker.json",
     "test": "vitest run",
-    "migrate:local": "wrangler d1 migrations apply counter-db --local",
-    "migrate:remote": "wrangler d1 migrations apply counter-db --remote",
+    "migrate:local": "wrangler d1 migrations apply tally-db --local",
+    "migrate:remote": "wrangler d1 migrations apply tally-db --remote",
     "deploy": "npm run check && npm test && npm run build && npm run migrate:remote && wrangler deploy",
     "types": "wrangler types src/worker/worker-configuration.d.ts"
   },
