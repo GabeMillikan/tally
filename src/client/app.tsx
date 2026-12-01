@@ -4,7 +4,7 @@ import { Settings } from "./settings";
 import { connectError, phase, resetAccount, signIn, signOut, unlock } from "./store";
 import { TrackerSettings } from "./tracker-settings";
 import { TrackerScreen } from "./tracker";
-import { Icon, PasswordUsername, ToastView, route } from "./ui";
+import { Icon, ToastView, route } from "./ui";
 
 const loginFailed = new URLSearchParams(location.search).get("login") === "failed";
 if (location.search) history.replaceState(null, "", location.pathname + location.hash);
@@ -93,8 +93,7 @@ function Unlock() {
         <h1>Enter your password</h1>
         <p class="lede">Your data is protected by an encryption password. You only need to enter it once on this device.</p>
       </div>
-      <form class="stack" onSubmit={submit}>
-        <PasswordUsername />
+      <form class="stack" onSubmit={submit} data-form-type="login">
         <input
           class="input"
           type="password"
@@ -102,6 +101,7 @@ function Unlock() {
           name="current-password"
           aria-label="Encryption password"
           autoComplete="current-password"
+          data-form-type="password"
           placeholder="Encryption password"
           value={password}
           onInput={(e) => setPassword(e.currentTarget.value)}

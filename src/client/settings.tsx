@@ -1,6 +1,6 @@
 import { useState } from "preact/hooks";
 import { changePassword, deleteAccount, hasPassword, pendingChanges, signOut, syncNow, syncState } from "./store";
-import { Icon, PasswordUsername, TopBar, goBack, showToast } from "./ui";
+import { Icon, TopBar, goBack, showToast } from "./ui";
 
 export function Settings() {
   return (
@@ -81,21 +81,20 @@ function PasswordSection() {
             {has ? "Change password" : "Set a password"}
           </button>
         ) : (
-          <form class="stack" onSubmit={(e) => submit(e, next)}>
-            <PasswordUsername />
+          <form class="stack" onSubmit={(e) => submit(e, next)} data-form-type="change_password">
             {has && (
               <label class="field">
                 Current password
-                <input class="input" type="password" id="current-password" name="current-password" autoComplete="current-password" value={current} onInput={(e) => setCurrent(e.currentTarget.value)} />
+                <input class="input" type="password" id="current-password" name="current-password" autoComplete="current-password" data-form-type="password" value={current} onInput={(e) => setCurrent(e.currentTarget.value)} />
               </label>
             )}
             <label class="field">
               New password
-              <input class="input" type="password" id="new-password" name="new-password" autoComplete="new-password" value={next} onInput={(e) => setNext(e.currentTarget.value)} />
+              <input class="input" type="password" id="new-password" name="new-password" autoComplete="new-password" data-form-type="password,new" value={next} onInput={(e) => setNext(e.currentTarget.value)} />
             </label>
             <label class="field">
               Confirm new password
-              <input class="input" type="password" id="confirm-password" name="confirm-password" autoComplete="new-password" value={confirm} onInput={(e) => setConfirm(e.currentTarget.value)} />
+              <input class="input" type="password" id="confirm-password" name="confirm-password" autoComplete="new-password" data-form-type="password,confirmation" value={confirm} onInput={(e) => setConfirm(e.currentTarget.value)} />
             </label>
             <p class="muted small">
               You'll enter it once on each new device. Devices that are already signed in stay unlocked.{" "}
