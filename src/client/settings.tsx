@@ -1,26 +1,25 @@
-import { useState } from "preact/hooks";
-import { changePassword, deleteAccount, hasPassword, pendingChanges, signOut, syncNow, syncState } from "./store";
-import { Icon, TopBar, goBack, showToast } from "./ui";
+import { useRef, useState } from "preact/hooks";
+import { BackupError, parseBackup, type ParsedBackup } from "./backup";
+import { toDateInput } from "./stats";
+import { deleteAccount, exportBackup, importBackup, pendingChanges, signOut, syncNow, syncState } from "./store";
+import { TopBar, goBack, navigate, showToast } from "./ui";
 
 export function Settings() {
   return (
     <div class="screen">
       <TopBar title="Settings" back={() => goBack()} />
       <main class="content">
-        <PasswordSection />
-        <SyncSection />
         <AccountSection />
+        <BackupSection />
+        <SyncSection />
         <section class="settings-group">
           <h2 class="section-title">Privacy</h2>
           <div class="card stack small muted">
             <p>
-              Everything you log is encrypted on your device before it's uploaded. The server stores only scrambled data. It can't read your
-              tracker names, amounts or times, and it can't tell trackers and entries apart.
+              Everything you log is encrypted on your device with your account key before it's uploaded. The server stores only scrambled
+              data. It can't read your tracker names, amounts or times, and it can't tell trackers and entries apart.
             </p>
-            <p>
-              The server knows your Google account ID, roughly how many records you have, and when your device syncs. It never sees your
-              email or name.
-            </p>
+            <p>The server knows roughly how many records you have and when your device syncs. Your account key never leaves your device.</p>
           </div>
         </section>
         <p class="small muted" style={{ textAlign: "center" }}>
@@ -28,127 +27,6 @@ export function Settings() {
         </p>
       </main>
     </div>
-  );
-}
-
-function PasswordSection() {
-  const has = hasPassword.value;
-  const [open, setOpen] = useState(false);
-  const [current, setCurrent] = useState("");
-  const [next, setNext] = useState("");
-  const [confirm, setConfirm] = useState("");
-  const [busy, setBusy] = useState(false);
-  const [error, setError] = useState<string | null>(null);
-
-  async function submit(e: Event, newPassword: string) {
-    e.preventDefault();
-    setError(null);
-    if (newPassword !== "" && newPassword !== confirm) return setError("The new passwords don't match.");
-    setBusy(true);
-    try {
-      const result = await changePassword(has ? current : "", newPassword);
-      if (result === "wrong-password") return setError("Your current password is incorrect.");
-      showToast(newPassword ? "Password saved" : "Password removed");
-      setOpen(false);
-      setCurrent("");
-      setNext("");
-      setConfirm("");
-    } catch (err) {
-      setError(err instanceof Error && err.message.startsWith("This account") ? err.message : "Couldn't save. Check your connection.");
-    } finally {
-      setBusy(false);
-    }
-  }
-
-  return (
-    <section class="settings-group">
-      <h2 class="section-title">Encryption password</h2>
-      <div class="card stack">
-        <div class="note" style={{ color: "var(--text)" }}>
-          <Icon name={has ? "shield" : "lock"} />
-          <span>
-            {has ? (
-              <>
-                <strong>Protected by your password.</strong> Only someone with your password can decrypt your data.
-              </>
-            ) : (
-              <>
-                <strong>No password set.</strong> Your data is encrypted, but the key isn't protected by a password. Set one to keep the
-                server operator from being able to read your data.
-              </>
-            )}
-          </span>
-        </div>
-        {!open ? (
-          <button class="btn block" onClick={() => setOpen(true)}>
-            {has ? "Change password" : "Set a password"}
-          </button>
-        ) : (
-          <form class="stack" onSubmit={(e) => submit(e, next)} data-form-type="change_password">
-            {has && (
-              <label class="field">
-                Current password
-                <input class="input" type="password" id="current-password" name="current-password" autoComplete="current-password" data-form-type="password" value={current} onInput={(e) => setCurrent(e.currentTarget.value)} />
-              </label>
-            )}
-            <label class="field">
-              New password
-              <input class="input" type="password" id="new-password" name="new-password" autoComplete="new-password" data-form-type="password,new" value={next} onInput={(e) => setNext(e.currentTarget.value)} />
-            </label>
-            <label class="field">
-              Confirm new password
-              <input class="input" type="password" id="confirm-password" name="confirm-password" autoComplete="new-password" data-form-type="password,confirmation" value={confirm} onInput={(e) => setConfirm(e.currentTarget.value)} />
-            </label>
-            <p class="muted small">
-              You'll enter it once on each new device. Devices that are already signed in stay unlocked.{" "}
-              <strong>If you forget it, your data can't be recovered.</strong>
-            </p>
-            {error && <p class="error">{error}</p>}
-            <div class="row">
-              <button type="button" class="btn" onClick={() => setOpen(false)} disabled={busy}>
-                Cancel
-              </button>
-              <button type="submit" class="btn primary" style={{ flex: 1 }} disabled={busy || !next}>
-                {busy ? "Saving…" : "Save password"}
-              </button>
-            </div>
-            {has && (
-              <button type="button" class="btn ghost" onClick={(e) => submit(e, "")} disabled={busy}>
-                Remove password
-              </button>
-            )}
-          </form>
-        )}
-      </div>
-    </section>
-  );
-}
-
-function SyncSection() {
-  const state = syncState.value;
-  const pending = pendingChanges.value;
-  const status =
-    state === "syncing"
-      ? "Syncing…"
-      : state === "offline"
-        ? "Offline. Changes are saved on this device."
-        : state === "signedOut"
-          ? "Signed out. Sign in again to sync."
-          : state === "error"
-            ? "Sync failed. It will retry automatically."
-            : pending
-              ? `${pending} change${pending === 1 ? "" : "s"} waiting to sync`
-              : "Everything is backed up.";
-  return (
-    <section class="settings-group">
-      <h2 class="section-title">Sync</h2>
-      <div class="card row">
-        <span style={{ flex: 1 }}>{status}</span>
-        <button class="btn" onClick={() => void syncNow()} disabled={state === "syncing"}>
-          Sync now
-        </button>
-      </div>
-    </section>
   );
 }
 
@@ -160,6 +38,9 @@ function AccountSection() {
   return (
     <section class="settings-group">
       <h2 class="section-title">Account</h2>
+      <p class="card muted small">
+        Your account key, saved in your password manager, is how you sign in on another device. It can't be recovered, so keep it safe.
+      </p>
       <button
         class="btn block"
         onClick={() => {
@@ -182,6 +63,145 @@ function AccountSection() {
       >
         {confirmDelete ? "Tap again to permanently delete all your data" : "Delete account and all data"}
       </button>
+    </section>
+  );
+}
+
+function BackupSection() {
+  const fileInput = useRef<HTMLInputElement>(null);
+  const [pendingImport, setPendingImport] = useState<{ name: string; backup: ParsedBackup } | null>(null);
+  const [busy, setBusy] = useState(false);
+
+  async function chooseFile(file: File | undefined) {
+    if (!file) return;
+    try {
+      setPendingImport({ name: file.name, backup: parseBackup(await file.text()) });
+    } catch (err) {
+      showToast(err instanceof BackupError ? err.message : "Couldn't read that file.", { tone: "danger" });
+    }
+  }
+
+  async function confirmImport() {
+    if (!pendingImport) return;
+    setBusy(true);
+    try {
+      await importBackup(pendingImport.backup);
+      showToast(`Imported ${describe(pendingImport.backup)}`);
+      setPendingImport(null);
+    } catch (err) {
+      console.error(err);
+      showToast("Couldn't import the backup.", { tone: "danger" });
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  return (
+    <section class="settings-group">
+      <h2 class="section-title">Backup</h2>
+      <div class="card stack">
+        <p class="muted small">
+          Export saves all your trackers and entries to a file. The file isn't encrypted, so keep it somewhere private.
+        </p>
+        {pendingImport ? (
+          <>
+            <p>
+              Import {describe(pendingImport.backup)} from <strong>{pendingImport.name}</strong>? Anything already here that's also in the
+              backup is replaced with the backup's version. Nothing is deleted.
+            </p>
+            <div class="row">
+              <button class="btn" onClick={() => setPendingImport(null)} disabled={busy}>
+                Cancel
+              </button>
+              <button class="btn primary" style={{ flex: 1 }} onClick={() => void confirmImport()} disabled={busy}>
+                {busy ? "Importing…" : "Import"}
+              </button>
+            </div>
+          </>
+        ) : (
+          <div class="row">
+            <button class="btn" style={{ flex: 1 }} onClick={() => void exportFile()}>
+              Export
+            </button>
+            <button class="btn" style={{ flex: 1 }} onClick={() => fileInput.current?.click()}>
+              Import
+            </button>
+          </div>
+        )}
+        <input
+          ref={fileInput}
+          type="file"
+          accept=".json,application/json"
+          hidden
+          onChange={(e) => {
+            void chooseFile(e.currentTarget.files?.[0]);
+            e.currentTarget.value = "";
+          }}
+        />
+      </div>
+    </section>
+  );
+}
+
+function describe(backup: ParsedBackup): string {
+  const t = backup.trackers.length;
+  const e = backup.entries.length;
+  return `${t} tracker${t === 1 ? "" : "s"} and ${e} entr${e === 1 ? "y" : "ies"}`;
+}
+
+/** Saves the backup: the share sheet on phones (so it can go to Files, Drive…), a download elsewhere. */
+async function exportFile(): Promise<void> {
+  const name = `tally-backup-${toDateInput(new Date())}.json`;
+  const file = new File([JSON.stringify(exportBackup(), null, 2)], name, { type: "application/json" });
+  if (matchMedia("(pointer: coarse)").matches && navigator.canShare?.({ files: [file] })) {
+    try {
+      await navigator.share({ files: [file] });
+      return;
+    } catch (err) {
+      if (err instanceof DOMException && err.name === "AbortError") return;
+      // Otherwise fall back to a download.
+    }
+  }
+  const url = URL.createObjectURL(file);
+  const link = document.createElement("a");
+  link.href = url;
+  link.download = name;
+  document.body.append(link);
+  link.click();
+  link.remove();
+  setTimeout(() => URL.revokeObjectURL(url), 10_000);
+}
+
+function SyncSection() {
+  const state = syncState.value;
+  const pending = pendingChanges.value;
+  const status =
+    state === "syncing"
+      ? "Syncing…"
+      : state === "offline"
+        ? "Offline. Changes are saved on this device."
+        : state === "signedOut"
+          ? "Signed out. Sign in again to sync."
+          : state === "error"
+            ? "Sync failed. It will retry automatically."
+            : pending
+              ? `${pending} change${pending === 1 ? "" : "s"} waiting to sync`
+              : "Everything is synced.";
+  return (
+    <section class="settings-group">
+      <h2 class="section-title">Sync</h2>
+      <div class="card row">
+        <span style={{ flex: 1 }}>{status}</span>
+        {state === "signedOut" ? (
+          <button class="btn primary" onClick={() => navigate("/signin")}>
+            Sign in
+          </button>
+        ) : (
+          <button class="btn" onClick={() => void syncNow()} disabled={state === "syncing"}>
+            Sync now
+          </button>
+        )}
+      </div>
     </section>
   );
 }

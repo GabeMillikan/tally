@@ -1,6 +1,6 @@
 import { useRef, useState } from "preact/hooks";
 import type { Tracker } from "./model";
-import { createTracker, eventsFor, pendingChanges, reorderTrackers, signIn, syncNow, syncState, trackers, type WithId } from "./store";
+import { createTracker, eventsFor, pendingChanges, reorderTrackers, syncNow, syncState, trackers, type WithId } from "./store";
 import { formatAmount, limitStatus, startOf, sumSince } from "./stats";
 import { Icon, LimitMeter, TopBar, navigate, now, timeAgo, windowLabel } from "./ui";
 
@@ -249,7 +249,7 @@ function SyncBanner() {
     return (
       <div class="banner">
         <span class="grow">You've been signed out. Your entries are safe on this device. Sign in to back them up.</span>
-        <button class="btn primary" onClick={signIn}>
+        <button class="btn primary" onClick={() => navigate("/signin")}>
           Sign in
         </button>
       </div>

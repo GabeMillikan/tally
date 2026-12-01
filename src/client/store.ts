@@ -1,4 +1,4 @@
-// App state: local IndexedDB storage, background sync with the server, and sign-in / unlock flow.
+// App state: local IndexedDB storage, background sync with the server, and the sign-in flow.
 //
 // The device is the source of truth for display. Every change is written to IndexedDB first and
 // marked dirty; sync pushes dirty records (encrypted) and pulls everything newer than our cursor.
@@ -6,8 +6,9 @@
 
 import { computed, signal } from "@preact/signals";
 import { openDB, type IDBPDatabase } from "idb";
-import { MAX_CHANGES_PER_SYNC, type KeyResponse, type ServerKey, type SyncResponse } from "../shared/api";
-import { decryptRecord, encryptRecord, generateDataKey, parseWrappedKey, unwrapDataKey, wrapDataKey } from "./crypto";
+import { MAX_CHANGES_PER_SYNC, type AuthResponse, type SyncResponse } from "../shared/api";
+import { createBackup, type Backup, type ParsedBackup } from "./backup";
+import { decryptRecord, deriveAccountKeys, encryptRecord, generateDataKey, unwrapDataKey, wrapDataKey } from "./crypto";
 import { isTracker, isUsageEvent, type RecordData, type Tracker, type UsageEvent } from "./model";
 
 export type WithId<T> = T & { id: string };
@@ -21,23 +22,19 @@ interface LocalRecord {
   rev: number;
 }
 
-type Phase = "loading" | "signedOut" | "locked" | "ready";
+type Phase = "loading" | "signedOut" | "ready";
 type SyncState = "idle" | "syncing" | "offline" | "error" | "signedOut";
 
 export const phase = signal<Phase>("loading");
-export const connectError = signal<string | null>(null);
 export const syncState = signal<SyncState>("idle");
-export const hasPassword = signal(false);
 /** Bumped whenever records change; read it to subscribe to data changes. */
 export const revision = signal(0);
 
 const records = new Map<string, LocalRecord>();
 let db: IDBPDatabase;
 let dataKey: CryptoKey | null = null;
-let keyId: string | null = null;
+let userId: string | null = null;
 let cursor = 0;
-/** The server's wrapped key while waiting for the user to enter their password. */
-let lockedKey: ServerKey | null = null;
 
 // ---------------------------------------------------------------------------------------------
 // Derived views
@@ -132,32 +129,49 @@ async function put(changes: { id: string; data: RecordData | null }[]): Promise<
 }
 
 // ---------------------------------------------------------------------------------------------
-// Startup, sign-in and unlock
+// Backups
+
+export function exportBackup(): Backup {
+  const { trackers, events } = index.value;
+  const entries = [...events.values()].flat().sort((a, b) => a.ts - b.ts);
+  return createBackup(trackers, entries);
+}
+
+/**
+ * Merges a backup into the account: its trackers and entries are added, and any that are already
+ * here are replaced with the backup's version. Nothing else is deleted.
+ */
+export async function importBackup(backup: ParsedBackup): Promise<void> {
+  await put([...backup.trackers, ...backup.entries]);
+}
+
+// ---------------------------------------------------------------------------------------------
+// Startup and accounts
 
 export async function boot(): Promise<void> {
-  db = await openDB("tally", 1, {
-    upgrade(database) {
-      database.createObjectStore("records", { keyPath: "id" });
-      database.createObjectStore("meta");
+  db = await openDB("tally", 2, {
+    upgrade(database, oldVersion, _newVersion, tx) {
+      if (oldVersion < 1) {
+        database.createObjectStore("records", { keyPath: "id" });
+        database.createObjectStore("meta");
+      } else if (oldVersion < 2) {
+        // Version 1 belonged to the Google sign-in accounts, which no longer exist.
+        void tx.objectStore("records").clear();
+        void tx.objectStore("meta").clear();
+      }
     },
   });
-  const [storedKey, storedKeyId, storedCursor, storedHasPassword] = await Promise.all([
-    db.get("meta", "key"),
-    db.get("meta", "keyId"),
-    db.get("meta", "cursor"),
-    db.get("meta", "hasPassword"),
-  ]);
-  if (storedKey && storedKeyId) {
+  const [storedKey, storedUserId, storedCursor] = await Promise.all([db.get("meta", "key"), db.get("meta", "userId"), db.get("meta", "cursor")]);
+  if (storedKey && storedUserId) {
     dataKey = storedKey;
-    keyId = storedKeyId;
+    userId = storedUserId;
     cursor = storedCursor ?? 0;
-    hasPassword.value = storedHasPassword ?? false;
     for (const record of (await db.getAll("records")) as LocalRecord[]) records.set(record.id, record);
     revision.value++;
     phase.value = "ready";
     void syncNow();
   } else {
-    await connect();
+    phase.value = "signedOut";
   }
 
   addEventListener("online", () => void syncNow());
@@ -169,82 +183,55 @@ export async function boot(): Promise<void> {
   }, 120_000);
 }
 
-/** No usable key on this device: sign in, then fetch (or create) the account's key. */
-async function connect(): Promise<void> {
-  connectError.value = null;
+/** Creates an account. The caller checks the key with isStrongEnough() first. */
+export async function signUp(accountKey: string): Promise<"ok" | "taken"> {
+  const keys = await deriveAccountKeys(accountKey);
+  const keyBlob = await wrapDataKey(await generateDataKey(), keys.wrappingKey);
   try {
-    const me = await fetch("/api/me");
-    if (me.status === 401) {
-      phase.value = "signedOut";
-      return;
-    }
-    if (!me.ok) throw new Error(`HTTP ${me.status}`);
-
-    let { key } = await api<KeyResponse>("/api/key");
-    if (!key) key = await createKey();
-    const wrapped = parseWrappedKey(key.blob);
-    if (!wrapped.pw && (await unlockWith(key, ""))) return;
-    lockedKey = key;
-    phase.value = "locked";
+    const account = await api<AuthResponse>("/auth/signup", { method: "POST", body: { authKey: keys.authKey, keyBlob } });
+    await useAccount(account, keys.wrappingKey);
+    return "ok";
   } catch (err) {
-    console.error(err);
-    connectError.value = "Couldn't reach the server. Check your connection and try again.";
-    phase.value = "signedOut";
-  }
-}
-
-async function createKey(): Promise<ServerKey> {
-  const id = crypto.randomUUID();
-  const key: ServerKey = { id, blob: await wrapDataKey(await generateDataKey(), id, "") };
-  try {
-    await api("/api/key", { method: "PUT", body: { key, expectedId: null } });
-    return key;
-  } catch (err) {
-    // Another device created the key first; use theirs.
-    if (err instanceof ApiError && err.status === 409) return (err.body as KeyResponse).key!;
+    if (err instanceof ApiError && err.status === 409) return "taken";
     throw err;
   }
 }
 
-/** Tries a password against the locked key. Returns false if it's wrong. */
-export async function unlock(password: string): Promise<boolean> {
-  return lockedKey ? unlockWith(lockedKey, password) : false;
+/** Signs in with an account key as typed, pasted or filled in. */
+export async function signIn(accountKey: string): Promise<"ok" | "unknown"> {
+  const keys = await deriveAccountKeys(accountKey);
+  try {
+    const account = await api<AuthResponse>("/auth/signin", { method: "POST", body: { authKey: keys.authKey } });
+    await useAccount(account, keys.wrappingKey);
+    return "ok";
+  } catch (err) {
+    if (err instanceof ApiError && err.status === 401) return "unknown";
+    throw err;
+  }
 }
 
-async function unlockWith(key: ServerKey, password: string): Promise<boolean> {
-  const unwrapped = await unwrapDataKey(key.blob, key.id, password);
-  if (!unwrapped) return false;
-  dataKey = unwrapped;
-  keyId = key.id;
-  cursor = 0;
-  lockedKey = null;
-  hasPassword.value = parseWrappedKey(key.blob).pw;
+async function useAccount(account: AuthResponse, wrappingKey: CryptoKey): Promise<void> {
+  const key = await unwrapDataKey(account.keyBlob, wrappingKey);
+  if (!key) throw new Error("Couldn't decrypt this account's key.");
+  // Signing back in to the same account (after being signed out) keeps this device's data,
+  // including changes that haven't synced yet.
+  if (account.userId !== userId) await clearLocal();
+  dataKey = key;
+  userId = account.userId;
   const tx = db.transaction("meta", "readwrite");
   void tx.store.put(dataKey, "key");
-  void tx.store.put(keyId, "keyId");
+  void tx.store.put(userId, "userId");
   void tx.store.put(cursor, "cursor");
-  void tx.store.put(hasPassword.value, "hasPassword");
   await tx.done;
   phase.value = "ready";
+  syncState.value = "idle";
   void syncNow();
-  return true;
-}
-
-export function signIn(): void {
-  location.href = "/auth/login";
 }
 
 export async function signOut(): Promise<void> {
-  await fetch("/auth/logout", { method: "POST" }).catch(() => {});
+  await fetch("/auth/signout", { method: "POST" }).catch(() => {});
   await clearLocal();
   phase.value = "signedOut";
-}
-
-/** Forgot password: erase the account's server data and start over with a fresh key. */
-export async function resetAccount(): Promise<void> {
-  await api("/api/reset", { method: "POST" });
-  await clearLocal();
-  await connect();
 }
 
 export async function deleteAccount(): Promise<void> {
@@ -253,38 +240,14 @@ export async function deleteAccount(): Promise<void> {
   phase.value = "signedOut";
 }
 
-export type ChangePasswordResult = "ok" | "wrong-password";
-
-export async function changePassword(current: string, next: string): Promise<ChangePasswordResult> {
-  const { key } = await api<KeyResponse>("/api/key");
-  if (!key || key.id !== keyId) {
-    await handleKeyChanged();
-    throw new Error("This account's data was reset from another device.");
-  }
-  const extractable = await unwrapDataKey(key.blob, key.id, current, true);
-  if (!extractable) return "wrong-password";
-  const blob = await wrapDataKey(extractable, key.id, next);
-  await api("/api/key", { method: "PUT", body: { key: { id: key.id, blob }, expectedId: key.id } });
-  hasPassword.value = next !== "";
-  await db.put("meta", hasPassword.value, "hasPassword");
-  return "ok";
-}
-
 async function clearLocal(): Promise<void> {
   records.clear();
   dataKey = null;
-  keyId = null;
+  userId = null;
   cursor = 0;
-  lockedKey = null;
-  hasPassword.value = false;
+  syncState.value = "idle";
   await Promise.all([db.clear("records"), db.clear("meta")]);
   revision.value++;
-}
-
-/** The account was reset elsewhere, so our key and data are stale. Start over from the server. */
-async function handleKeyChanged(): Promise<void> {
-  await clearLocal();
-  await connect();
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -315,7 +278,7 @@ export function syncNow(): Promise<void> {
 }
 
 async function syncOnce(): Promise<void> {
-  if (!dataKey || !keyId) return;
+  if (!dataKey) return;
   const key = dataKey;
   syncState.value = "syncing";
   try {
@@ -325,7 +288,8 @@ async function syncOnce(): Promise<void> {
       const changes = await Promise.all(
         dirty.map(async (r) => ({ id: r.id, data: r.data ? await encryptRecord(key, r.id, r.data) : null })),
       );
-      const response = await api<SyncResponse>("/api/sync", { method: "POST", body: { keyId, cursor, changes } });
+      const response = await api<SyncResponse>("/api/sync", { method: "POST", body: { cursor, changes } });
+      if (key !== dataKey) return; // Signed out or switched accounts mid-sync.
 
       const toPut: LocalRecord[] = [];
       const toDelete: string[] = [];
@@ -380,7 +344,6 @@ async function syncOnce(): Promise<void> {
     syncState.value = "idle";
   } catch (err) {
     if (err instanceof ApiError && err.status === 401) syncState.value = "signedOut";
-    else if (err instanceof ApiError && err.status === 409) await handleKeyChanged();
     else if (!navigator.onLine || err instanceof TypeError) syncState.value = "offline";
     else {
       console.error(err);

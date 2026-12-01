@@ -1,6 +1,7 @@
 // Offline support: serve the app shell from cache when the network is unavailable.
 // API and auth requests always go to the network.
-const CACHE = "tally-shell";
+// Bump to replace cached non-hashed files (icons, manifest); older caches are deleted on activate.
+const CACHE = "tally-shell-3";
 const SHELL = ["/", "/manifest.webmanifest", "/icons/icon-192.png", "/icons/favicon.svg"];
 
 self.addEventListener("install", (event) => {
@@ -14,7 +15,14 @@ self.addEventListener("install", (event) => {
   );
 });
 
-self.addEventListener("activate", (event) => event.waitUntil(self.clients.claim()));
+self.addEventListener("activate", (event) =>
+  event.waitUntil(
+    (async () => {
+      for (const key of await caches.keys()) if (key !== CACHE) await caches.delete(key);
+      await self.clients.claim();
+    })(),
+  ),
+);
 
 self.addEventListener("fetch", (event) => {
   const { request } = event;

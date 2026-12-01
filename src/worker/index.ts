@@ -1,22 +1,18 @@
 import {
+  AUTH_KEY_PATTERN,
   ID_PATTERN,
   MAX_CHANGES_PER_SYNC,
+  MAX_KEY_BLOB_SIZE,
   MAX_RECORD_SIZE,
-  type KeyResponse,
-  type PutKeyRequest,
+  type AuthResponse,
   type RecordChange,
+  type SignInRequest,
+  type SignUpRequest,
   type SyncRequest,
   type SyncResponse,
 } from "../shared/api";
 
-interface AppEnv extends Env {
-  GOOGLE_CLIENT_SECRET?: string;
-  /** Set to "1" in .dev.vars to enable /auth/dev-login on localhost. */
-  DEV_LOGIN?: string;
-}
-
 const SESSION_COOKIE = "__Host-sid";
-const STATE_COOKIE = "__Host-oauth_state";
 const SESSION_DAYS = 365;
 
 class HttpError extends Error {
@@ -29,7 +25,7 @@ class HttpError extends Error {
 }
 
 export default {
-  async fetch(request: Request, env: AppEnv): Promise<Response> {
+  async fetch(request: Request, env: Env): Promise<Response> {
     const url = new URL(request.url);
     try {
       if (request.method !== "GET" && request.method !== "HEAD") {
@@ -45,121 +41,76 @@ export default {
       return Response.json({ error: "Internal error" }, { status: 500 });
     }
   },
-} satisfies ExportedHandler<AppEnv>;
+} satisfies ExportedHandler<Env>;
 
-async function route(request: Request, env: AppEnv, url: URL): Promise<Response> {
+async function route(request: Request, env: Env, url: URL): Promise<Response> {
   const { pathname } = url;
   const method = request.method;
 
-  if (pathname === "/auth/login" && method === "GET") return login(env, url);
-  if (pathname === "/auth/callback" && method === "GET") return callback(request, env, url);
-  if (pathname === "/auth/dev-login" && method === "GET") return devLogin(env, url);
-  if (pathname === "/auth/logout" && method === "POST") return logout(request, env);
+  if (pathname === "/auth/signup" && method === "POST") return signUp(request, env);
+  if (pathname === "/auth/signin" && method === "POST") return signIn(request, env);
+  if (pathname === "/auth/signout" && method === "POST") return signOut(request, env);
 
   if (pathname.startsWith("/api/")) {
     const userId = await requireUser(request, env);
-    if (pathname === "/api/me" && method === "GET") return Response.json({ ok: true });
-    if (pathname === "/api/key" && method === "GET") return getKey(env, userId);
-    if (pathname === "/api/key" && method === "PUT") return putKey(request, env, userId);
     if (pathname === "/api/sync" && method === "POST") return sync(request, env, userId);
-    if (pathname === "/api/reset" && method === "POST") return reset(env, userId);
     if (pathname === "/api/account" && method === "DELETE") return deleteAccount(env, userId);
   }
   throw new HttpError(404, "Not found");
 }
 
 // ---------------------------------------------------------------------------------------------
-// Auth: Google OAuth (authorization code flow). Only the `openid` scope is requested, so Google
-// tells us nothing but an opaque, stable account ID (`sub`).
+// Accounts. The only credential is the account key, which never leaves the device. The client
+// sends an "auth key" derived from it, and the key that decrypts the data is derived separately
+// on the device (see client/crypto.ts). Accounts are looked up by the hash of the auth key.
 
-function login(env: AppEnv, url: URL): Response {
-  if (!env.GOOGLE_CLIENT_ID || !env.GOOGLE_CLIENT_SECRET) {
-    return new Response("Google sign-in is not configured on this server yet.", { status: 503 });
-  }
-  const state = randomToken();
-  const google = new URL("https://accounts.google.com/o/oauth2/v2/auth");
-  google.search = new URLSearchParams({
-    client_id: env.GOOGLE_CLIENT_ID,
-    redirect_uri: `${url.origin}/auth/callback`,
-    response_type: "code",
-    scope: "openid",
-    state,
-    prompt: "select_account",
-  }).toString();
-  return redirect(google.toString(), cookie(STATE_COOKIE, state, 600));
-}
-
-async function callback(request: Request, env: AppEnv, url: URL): Promise<Response> {
-  const state = url.searchParams.get("state");
-  const code = url.searchParams.get("code");
-  if (!state || !code || state !== getCookie(request, STATE_COOKIE)) {
-    return redirect("/?login=failed", cookie(STATE_COOKIE, "", 0));
-  }
-  if (!env.GOOGLE_CLIENT_ID || !env.GOOGLE_CLIENT_SECRET) throw new HttpError(503, "Not configured");
-
-  const tokenResponse = await fetch("https://oauth2.googleapis.com/token", {
-    method: "POST",
-    headers: { "Content-Type": "application/x-www-form-urlencoded" },
-    body: new URLSearchParams({
-      code,
-      client_id: env.GOOGLE_CLIENT_ID,
-      client_secret: env.GOOGLE_CLIENT_SECRET,
-      redirect_uri: `${url.origin}/auth/callback`,
-      grant_type: "authorization_code",
-    }),
-  });
-  if (!tokenResponse.ok) {
-    console.error("Token exchange failed", tokenResponse.status, await tokenResponse.text());
-    return redirect("/?login=failed", cookie(STATE_COOKIE, "", 0));
-  }
-  const { id_token } = await tokenResponse.json<{ id_token?: string }>();
-  // The ID token came straight from Google's token endpoint over TLS, authenticated with our
-  // client secret, so its signature doesn't need to be re-verified; check the claims we rely on.
-  const claims = id_token ? decodeJwtPayload(id_token) : null;
-  const validIssuer = claims?.iss === "https://accounts.google.com" || claims?.iss === "accounts.google.com";
-  if (!claims || !validIssuer || claims.aud !== env.GOOGLE_CLIENT_ID || typeof claims.sub !== "string") {
-    return redirect("/?login=failed", cookie(STATE_COOKIE, "", 0));
-  }
-
-  const sessionCookie = await createSession(env, claims.sub);
-  return redirect("/", cookie(STATE_COOKIE, "", 0), sessionCookie);
-}
-
-/** Local development only: sign in as an arbitrary fake account without Google. */
-async function devLogin(env: AppEnv, url: URL): Promise<Response> {
-  const isLocal = url.hostname === "localhost" || url.hostname === "127.0.0.1";
-  if (env.DEV_LOGIN !== "1" || !isLocal) throw new HttpError(404, "Not found");
-  const sub = `dev-${url.searchParams.get("user") ?? "user"}`;
-  return redirect("/", await createSession(env, sub));
-}
-
-async function createSession(env: AppEnv, googleSub: string): Promise<string> {
-  await env.DB.prepare("INSERT INTO users (id, google_sub, created_at) VALUES (?, ?, ?) ON CONFLICT (google_sub) DO NOTHING")
-    .bind(crypto.randomUUID(), googleSub, Date.now())
+async function signUp(request: Request, env: Env): Promise<Response> {
+  const { authKey, keyBlob } = await readJson<SignUpRequest>(request);
+  checkAuthKey(authKey);
+  checkKeyBlob(keyBlob);
+  const userId = crypto.randomUUID();
+  const result = await env.DB.prepare(
+    "INSERT INTO users (id, auth_hash, key_blob, created_at) VALUES (?, ?, ?, ?) ON CONFLICT (auth_hash) DO NOTHING",
+  )
+    .bind(userId, await sha256(authKey), keyBlob, Date.now())
     .run();
-  const user = await env.DB.prepare("SELECT id FROM users WHERE google_sub = ?").bind(googleSub).first<{ id: string }>();
-  if (!user) throw new Error("User upsert failed");
+  if (result.meta.changes === 0) throw new HttpError(409, "Account already exists");
+  const body: AuthResponse = { userId, keyBlob };
+  return withCookies(Response.json(body), await createSession(env, userId));
+}
 
+async function signIn(request: Request, env: Env): Promise<Response> {
+  const { authKey } = await readJson<SignInRequest>(request);
+  checkAuthKey(authKey);
+  const user = await env.DB.prepare("SELECT id, key_blob FROM users WHERE auth_hash = ?")
+    .bind(await sha256(authKey))
+    .first<{ id: string; key_blob: string }>();
+  if (!user) throw new HttpError(401, "No account with that key");
+  const body: AuthResponse = { userId: user.id, keyBlob: user.key_blob };
+  return withCookies(Response.json(body), await createSession(env, user.id));
+}
+
+async function createSession(env: Env, userId: string): Promise<string> {
   const token = randomToken();
   const maxAge = SESSION_DAYS * 86400;
   await env.DB.batch([
-    env.DB.prepare("DELETE FROM sessions WHERE user_id = ? AND expires_at < ?").bind(user.id, Date.now()),
+    env.DB.prepare("DELETE FROM sessions WHERE user_id = ? AND expires_at < ?").bind(userId, Date.now()),
     env.DB.prepare("INSERT INTO sessions (token_hash, user_id, expires_at) VALUES (?, ?, ?)").bind(
       await sha256(token),
-      user.id,
+      userId,
       Date.now() + maxAge * 1000,
     ),
   ]);
   return cookie(SESSION_COOKIE, token, maxAge);
 }
 
-async function logout(request: Request, env: AppEnv): Promise<Response> {
+async function signOut(request: Request, env: Env): Promise<Response> {
   const token = getCookie(request, SESSION_COOKIE);
   if (token) await env.DB.prepare("DELETE FROM sessions WHERE token_hash = ?").bind(await sha256(token)).run();
   return withCookies(Response.json({ ok: true }), cookie(SESSION_COOKIE, "", 0));
 }
 
-async function requireUser(request: Request, env: AppEnv): Promise<string> {
+async function requireUser(request: Request, env: Env): Promise<string> {
   const token = getCookie(request, SESSION_COOKIE);
   if (token) {
     const row = await env.DB.prepare("SELECT user_id FROM sessions WHERE token_hash = ? AND expires_at > ?")
@@ -170,41 +121,27 @@ async function requireUser(request: Request, env: AppEnv): Promise<string> {
   throw new HttpError(401, "Not signed in");
 }
 
+async function deleteAccount(env: Env, userId: string): Promise<Response> {
+  await env.DB.batch([
+    env.DB.prepare("DELETE FROM records WHERE user_id = ?").bind(userId),
+    env.DB.prepare("DELETE FROM sessions WHERE user_id = ?").bind(userId),
+    env.DB.prepare("DELETE FROM users WHERE id = ?").bind(userId),
+  ]);
+  return withCookies(Response.json({ ok: true }), cookie(SESSION_COOKIE, "", 0));
+}
+
+function checkAuthKey(value: unknown): void {
+  if (typeof value !== "string" || !AUTH_KEY_PATTERN.test(value)) throw new HttpError(400, "Invalid auth key");
+}
+
+function checkKeyBlob(value: unknown): void {
+  if (typeof value !== "string" || value.length > MAX_KEY_BLOB_SIZE) throw new HttpError(400, "Invalid key");
+}
+
 // ---------------------------------------------------------------------------------------------
-// Data API. Everything stored here is opaque ciphertext produced by the client.
+// Sync. Everything stored here is opaque ciphertext produced by the client.
 
-async function getKey(env: AppEnv, userId: string): Promise<Response> {
-  const row = await env.DB.prepare("SELECT key_id, key_blob FROM users WHERE id = ?")
-    .bind(userId)
-    .first<{ key_id: string | null; key_blob: string | null }>();
-  const body: KeyResponse = { key: row?.key_id && row.key_blob ? { id: row.key_id, blob: row.key_blob } : null };
-  return Response.json(body);
-}
-
-async function putKey(request: Request, env: AppEnv, userId: string): Promise<Response> {
-  const body = await readJson<PutKeyRequest>(request);
-  const { key, expectedId } = body;
-  if (!key || typeof key.id !== "string" || !ID_PATTERN.test(key.id) || typeof key.blob !== "string" || key.blob.length > 4096) {
-    throw new HttpError(400, "Invalid key");
-  }
-  // Create the first key, or re-wrap the existing one (password change). Never silently replace a
-  // different key: that would make the data on other devices undecryptable.
-  const result =
-    expectedId === null
-      ? await env.DB.prepare("UPDATE users SET key_id = ?, key_blob = ? WHERE id = ? AND key_id IS NULL")
-          .bind(key.id, key.blob, userId)
-          .run()
-      : await env.DB.prepare("UPDATE users SET key_blob = ? WHERE id = ? AND key_id = ? AND key_id = ?")
-          .bind(key.blob, userId, expectedId, key.id)
-          .run();
-  if (result.meta.changes === 0) {
-    const current = await getKey(env, userId);
-    return new Response(current.body, { status: 409, headers: current.headers });
-  }
-  return Response.json({ ok: true });
-}
-
-async function sync(request: Request, env: AppEnv, userId: string): Promise<Response> {
+async function sync(request: Request, env: Env, userId: string): Promise<Response> {
   const body = await readJson<SyncRequest>(request);
   const cursor = Number(body.cursor);
   const changes: RecordChange[] = Array.isArray(body.changes) ? body.changes : [];
@@ -215,9 +152,6 @@ async function sync(request: Request, env: AppEnv, userId: string): Promise<Resp
     const validData = change?.data === null || (typeof change?.data === "string" && change.data.length <= MAX_RECORD_SIZE);
     if (!validId || !validData) throw new HttpError(400, "Invalid change");
   }
-
-  const user = await env.DB.prepare("SELECT key_id FROM users WHERE id = ?").bind(userId).first<{ key_id: string | null }>();
-  if (!user?.key_id || user.key_id !== body.keyId) throw new HttpError(409, "Key changed");
 
   if (changes.length > 0) {
     // One transaction: reserve `n` versions, then write each change with its own version.
@@ -250,33 +184,18 @@ async function sync(request: Request, env: AppEnv, userId: string): Promise<Resp
   return Response.json(response);
 }
 
-/** Erase all stored data and the key, keeping the account (used when a password is forgotten). */
-async function reset(env: AppEnv, userId: string): Promise<Response> {
-  await env.DB.batch([
-    env.DB.prepare("DELETE FROM records WHERE user_id = ?").bind(userId),
-    env.DB.prepare("UPDATE users SET key_id = NULL, key_blob = NULL WHERE id = ?").bind(userId),
-  ]);
-  return Response.json({ ok: true });
-}
-
-async function deleteAccount(env: AppEnv, userId: string): Promise<Response> {
-  await env.DB.batch([
-    env.DB.prepare("DELETE FROM records WHERE user_id = ?").bind(userId),
-    env.DB.prepare("DELETE FROM sessions WHERE user_id = ?").bind(userId),
-    env.DB.prepare("DELETE FROM users WHERE id = ?").bind(userId),
-  ]);
-  return withCookies(Response.json({ ok: true }), cookie(SESSION_COOKIE, "", 0));
-}
-
 // ---------------------------------------------------------------------------------------------
 // Helpers
 
 async function readJson<T>(request: Request): Promise<T> {
+  let body: unknown;
   try {
-    return await request.json<T>();
+    body = await request.json();
   } catch {
     throw new HttpError(400, "Invalid JSON");
   }
+  if (typeof body !== "object" || body === null) throw new HttpError(400, "Invalid JSON");
+  return body as T;
 }
 
 function randomToken(): string {
@@ -289,15 +208,6 @@ async function sha256(value: string): Promise<string> {
   return [...new Uint8Array(digest)].map((b) => b.toString(16).padStart(2, "0")).join("");
 }
 
-function decodeJwtPayload(jwt: string): Record<string, unknown> | null {
-  try {
-    const payload = jwt.split(".")[1].replace(/-/g, "+").replace(/_/g, "/");
-    return JSON.parse(atob(payload.padEnd(Math.ceil(payload.length / 4) * 4, "=")));
-  } catch {
-    return null;
-  }
-}
-
 function getCookie(request: Request, name: string): string | null {
   for (const part of (request.headers.get("Cookie") ?? "").split(";")) {
     const [key, ...rest] = part.trim().split("=");
@@ -308,10 +218,6 @@ function getCookie(request: Request, name: string): string | null {
 
 function cookie(name: string, value: string, maxAge: number): string {
   return `${name}=${value}; Path=/; Max-Age=${maxAge}; HttpOnly; Secure; SameSite=Lax`;
-}
-
-function redirect(location: string, ...cookies: string[]): Response {
-  return withCookies(new Response(null, { status: 302, headers: { Location: location } }), ...cookies);
 }
 
 function withCookies(response: Response, ...cookies: string[]): Response {

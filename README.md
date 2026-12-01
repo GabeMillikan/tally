@@ -1,53 +1,44 @@
 # Tally
 
-A small, mobile-first PWA for tracking usage of things you want to cut back on (cigarettes, drinks, anything), with limits, warnings and gradually tapering limits. Data is end-to-end encrypted: the server stores only ciphertext.
+A small, mobile-first PWA for tracking usage of things you want to cut back on (cigarettes, drinks, anything), with limits and warnings. Data is end-to-end encrypted: the server stores only ciphertext.
 
 Runs entirely on the Cloudflare free tier: one Worker (API + static assets) and one D1 database.
 
 ## Features
 
-- A list of trackers. Each one has a log screen with a calculator-style numpad. The amount is a plain number (default 1), and you choose the unit.
-- Daily and weekly limits. A meter shows progress, the Log button warns you before you cross a limit, and you get an alert when you do.
-- Tapering limits: "start at 20, reduce by 1 every 3 days, down to 0".
-- Trends: daily, weekly and monthly totals with rolling averages and the limit line, plus a time-of-day breakdown.
+- A list of trackers, which you can reorder on the home screen (drag the handles, or use the arrow keys). Each one has a log screen with a calculator-style numpad. The amount is a plain number (default 1) in whatever unit you like.
+- An optional rolling limit per tracker: at most N within the last X hours or days (e.g. "10 in any 24 hours"), counted back from right now rather than from midnight. A meter shows progress, the Log button warns you before you cross the limit, and you get an alert when you do.
+- Trends: daily, weekly and monthly totals with rolling averages, plus a time-of-day breakdown. The limit line is drawn when the limit's window matches the chart's columns (24 hours on the daily chart, 7 days on the weekly one).
 - History, with delete and undo.
 - Offline-first. Entries are saved on the device and sync when online.
+- No username, password or email. Creating an account suggests an **account key** (like `7KQ2-M9XD-AB0C-DEFG-HJ1K-MNPQ`) that you save in your password manager, and signing in is filling in that one field. If the password manager swaps in its own suggested password (Safari's "Use Strong Password"), that becomes the key instead; any key of 16+ characters is accepted. It can't be recovered or reset (see below).
+- Export and import in Settings, for manual backups. The export is a plain, unencrypted JSON file of every tracker and entry. Importing merges a backup into the account: its trackers and entries are added, ones that are already there are replaced with the backup's version, and nothing is deleted.
 
 ## Encryption model
 
-- Each account has a random AES-256-GCM **data key**, generated on the first device. Every record (tracker or entry) is encrypted with it before upload, with the record ID bound in as authenticated data. The server can't tell trackers from entries.
-- The data key is stored on the server only **wrapped** with a key derived from your password (PBKDF2-SHA256, 600k iterations). The default password is the empty string, so setup needs no input. **With no password, anyone with database access could unwrap the key.** Setting a password in Settings is what makes the data unreadable to the server.
-- Each device keeps the data key in IndexedDB as a non-extractable `CryptoKey`, so you enter the password once per device. Changing the password only re-wraps the key: already-unlocked devices keep working and nothing is re-encrypted.
-- Forgotten passwords can't be recovered. The unlock screen offers to erase the account's data and start over.
-- What the server *does* see: an opaque Google account ID (only the `openid` scope is requested, so no email or name), the number and size of records, and when devices sync.
+- Each account has a random AES-256-GCM **data key**, generated at sign-up. Every record (tracker or entry) is encrypted with it before upload, with the record ID bound in as authenticated data. The server can't tell trackers from entries.
+- The suggested **account key** is 120 random bits (24 Crockford base32 characters), generated on the device. Any other key, like a password manager's, is first stretched with PBKDF2-SHA256 (600k iterations) in case it's weaker than it looks. The key is never sent anywhere; HKDF splits it into two independent keys:
+  - an **auth key**, sent to the server at sign-in. The server stores only its SHA-256 hash and looks the account up by it, so it can recognize you without being able to derive anything else;
+  - a **wrapping key**, which encrypts the data key before it's stored on the server.
+- So the server holds the wrapped data key, but never anything that unwraps it. Losing the account key means losing the data.
+- Each device keeps the data key in IndexedDB as a non-extractable `CryptoKey`, so you enter the account key once per device.
+- What the server *does* see: the number and size of records, and when devices sync.
+- This protects against a database leak or a curious operator. It can't protect against a server that's been changed to send malicious code to the browser, which is a limit of any web app that encrypts in the browser.
 
 ## Development
 
 ```sh
 npm install
-printf 'DEV_LOGIN=1\n' > .dev.vars   # enables /auth/dev-login on localhost
 npm run migrate:local
 npm run dev
 ```
 
-With `DEV_LOGIN=1`, the sign-in screen shows a "Dev sign-in" button that skips Google. It only works on localhost.
+Create an account on the sign-in screen; local accounts live in the local D1 database under `.wrangler/`.
 
 ```sh
 npm run check   # typecheck client + worker
-npm test        # unit tests (crypto, stats, limits)
+npm test        # unit tests (crypto, backups, stats, limits)
 ```
-
-## Google sign-in setup
-
-1. In [Google Cloud Console](https://console.cloud.google.com/apis/credentials), configure the OAuth consent screen (External). No scopes beyond the defaults are needed. Publish it so anyone can sign in.
-2. Create an **OAuth client ID** of type *Web application*, with authorized redirect URIs:
-   - `https://tally.gabemillikan.com/auth/callback`
-   - `http://localhost:5173/auth/callback` (optional, for local testing with real Google sign-in)
-3. Put the client ID in `wrangler.jsonc` under `vars.GOOGLE_CLIENT_ID`, and set the secret:
-   ```sh
-   npx wrangler secret put GOOGLE_CLIENT_SECRET
-   ```
-   For local testing with real Google sign-in, add `GOOGLE_CLIENT_SECRET=...` to `.dev.vars`.
 
 ## Deploy
 
@@ -58,12 +49,13 @@ npm run deploy   # typecheck, test, build, apply D1 migrations, deploy
 ## Layout
 
 ```
-src/worker/     Worker: Google OAuth, sessions, key storage, sync API
+src/worker/     Worker: accounts, sessions, key storage, sync API
 src/shared/     Types shared by the worker and client
 src/client/     Preact PWA
-  crypto.ts     Key wrapping and record encryption
-  store.ts      IndexedDB storage, sync engine, sign-in/unlock flow
-  stats.ts      Bucketing, rolling averages, limits and tapering
+  crypto.ts     Account keys, key wrapping and record encryption
+  store.ts      IndexedDB storage, sync engine, sign-in flow
+  backup.ts     Export and import file format
+  stats.ts      Bucketing, rolling averages and rolling limits
 public/         Manifest, icons, service worker, security headers
 migrations/     D1 schema
 ```
