@@ -54,7 +54,7 @@ const index = computed(() => {
       list.push({ ...data, id });
     }
   }
-  trackers.sort((a, b) => a.createdAt - b.createdAt);
+  trackers.sort((a, b) => (a.order ?? Infinity) - (b.order ?? Infinity) || a.createdAt - b.createdAt);
   for (const list of events.values()) list.sort((a, b) => a.ts - b.ts);
   return { trackers, events };
 });
@@ -86,6 +86,16 @@ export async function updateTracker(id: string, patch: Partial<Omit<Tracker, "ty
   const current = records.get(id)?.data;
   if (!isTracker(current)) return;
   await put([{ id, data: { ...current, ...patch } }]);
+}
+
+/** Saves the home screen order. `ids` is every tracker, in the new order. */
+export async function reorderTrackers(ids: string[]): Promise<void> {
+  const changes: { id: string; data: Tracker }[] = [];
+  ids.forEach((id, order) => {
+    const current = records.get(id)?.data;
+    if (isTracker(current) && current.order !== order) changes.push({ id, data: { ...current, order } });
+  });
+  if (changes.length) await put(changes);
 }
 
 export async function deleteTracker(id: string): Promise<void> {

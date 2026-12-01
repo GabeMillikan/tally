@@ -15,6 +15,8 @@ export interface Tracker {
   type: "tracker";
   name: string;
   createdAt: number;
+  /** Position on the home screen. Trackers without one go last, oldest first. */
+  order?: number;
   limit?: Limit;
 }
 
@@ -35,4 +37,3 @@ export function isTracker(value: unknown): value is Tracker {
 export function isUsageEvent(value: unknown): value is UsageEvent {
   return typeof value === "object" && value !== null && (value as UsageEvent).type === "event";
 }
-

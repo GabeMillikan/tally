@@ -163,6 +163,8 @@ const ICONS: Record<string, string> = {
   lock: "M6 11h12v10H6z M8 11V7a4 4 0 018 0v4",
   shield: "M12 3l8 3v6c0 5-3.5 8-8 9-4.5-1-8-4-8-9V6z M9 12l2 2 4-4",
   edit: "M4 20h4L19 9l-4-4L4 16z M14 6l4 4",
+  reorder: "M7 4v16 M3 8l4-4 4 4 M17 20V4 M13 16l4 4 4-4",
+  grip: "M9 6h.01 M15 6h.01 M9 12h.01 M15 12h.01 M9 18h.01 M15 18h.01",
 };
 
 export function Icon({ name }: { name: keyof typeof ICONS | string }) {

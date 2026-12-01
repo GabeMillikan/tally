@@ -410,6 +410,32 @@ p {
   font-weight: 650;
 }
 
+.tracker-card.reorder-row {
+  flex-direction: row;
+  align-items: center;
+  padding: 6px 6px 6px 16px;
+  position: relative;
+}
+
+.tracker-card.reorder-row:active {
+  background: var(--surface);
+}
+
+.tracker-card.reorder-row.dragging {
+  z-index: 1;
+  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.18);
+}
+
+.drag-handle {
+  color: var(--text-2);
+  cursor: grab;
+  touch-action: none;
+}
+
+.dragging .drag-handle {
+  cursor: grabbing;
+}
+
 .tracker-card .sub {
   font-size: 14px;
   color: var(--text-2);
