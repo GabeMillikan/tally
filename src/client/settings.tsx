@@ -23,6 +23,9 @@ export function Settings() {
             </p>
           </div>
         </section>
+        <p class="small muted" style={{ textAlign: "center" }}>
+          Version {__COMMIT__}
+        </p>
       </main>
     </div>
   );
