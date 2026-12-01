@@ -10,7 +10,7 @@
     "test": "vitest run",
     "migrate:local": "wrangler d1 migrations apply tally-db --local",
     "migrate:remote": "wrangler d1 migrations apply tally-db --remote",
-    "deploy": "npm run check && npm test && npm run build && npm run migrate:remote && wrangler deploy",
+    "deploy": "npm run check && npm test && npm run build && npm run migrate:remote && wrangler deploy && node scripts/version.mjs",
     "types": "wrangler types src/worker/worker-configuration.d.ts"
   },
   "devDependencies": {
