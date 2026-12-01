@@ -1,0 +1,368 @@
+import { useMemo, useState } from "preact/hooks";
+import { Chart, type ChartPoint } from "./chart";
+import type { Limit, Tracker, UsageEvent } from "./model";
+import { deleteEvent, eventsFor, logEvent, restoreEvent, trackers, type WithId } from "./store";
+import {
+  addUnits,
+  bucketize,
+  effectiveLimit,
+  formatAmount,
+  fromDateInput,
+  hourOfDay,
+  limitStatuses,
+  rollingAverage,
+  roundAmount,
+  startOf,
+  sumSince,
+  type Unit,
+} from "./stats";
+import { Icon, LimitMeter, TopBar, formatDate, formatTime, goBack, navigate, now, periodNoun, showToast, timeAgo } from "./ui";
+
+type Tab = "log" | "trends" | "history";
+
+export function TrackerScreen({ id, tab }: { id: string; tab: Tab }) {
+  const tracker = trackers.value.find((t) => t.id === id);
+  if (!tracker) {
+    return (
+      <div class="screen">
+        <TopBar title="Not found" back={() => goBack()} />
+        <main class="content">
+          <p class="muted">This tracker doesn't exist. It may have been deleted on another device.</p>
+        </main>
+      </div>
+    );
+  }
+  const events = eventsFor(id);
+  const setTab = (next: Tab) => navigate(next === "log" ? `/t/${id}` : `/t/${id}/${next}`, true);
+
+  return (
+    <div class="screen">
+      <TopBar title={tracker.name} back={() => goBack()}>
+        <button class="icon-btn" onClick={() => navigate(`/t/${id}/edit`)} aria-label="Edit tracker and limits">
+          <Icon name="gear" />
+        </button>
+      </TopBar>
+      <div class="tabs" role="tablist">
+        {(["log", "trends", "history"] as const).map((t) => (
+          <button key={t} role="tab" aria-selected={tab === t} onClick={() => setTab(t)}>
+            {t === "log" ? "Log" : t === "trends" ? "Trends" : "History"}
+          </button>
+        ))}
+      </div>
+      {tab === "log" && <LogTab tracker={tracker} events={events} />}
+      {tab === "trends" && <TrendsTab tracker={tracker} events={events} />}
+      {tab === "history" && <HistoryTab events={events} />}
+    </div>
+  );
+}
+
+// ---------------------------------------------------------------------------------------------
+// Log
+
+const MAX_DIGITS = 9;
+const MAX_DECIMALS = 3;
+
+function LogTab({ tracker, events }: { tracker: WithId<Tracker>; events: UsageEvent[] }) {
+  const [entry, setEntry] = useState("1");
+  // While "fresh", the display shows the default and the next digit replaces it.
+  const [fresh, setFresh] = useState(true);
+  const amount = Number(entry);
+  const valid = Number.isFinite(amount) && amount > 0;
+
+  const nowMs = now.value;
+  const today = sumSince(events, startOf("day", nowMs).getTime());
+  const statuses = limitStatuses(events, tracker.limits, nowMs);
+  const preview = valid ? limitStatuses(events, tracker.limits, nowMs, amount) : statuses;
+  const wouldCross = preview.filter((p, i) => p.state === "over" && statuses[i].state !== "over");
+  const last = events[events.length - 1];
+
+  function press(key: string) {
+    navigator.vibrate?.(5);
+    if (key === "back") {
+      setEntry((fresh ? "" : entry.slice(0, -1)) || "0");
+    } else if (key === ".") {
+      if (fresh) setEntry("0.");
+      else if (!entry.includes(".")) setEntry(entry + ".");
+    } else if (fresh || entry === "0") {
+      setEntry(key);
+    } else {
+      const decimals = entry.includes(".") ? entry.length - entry.indexOf(".") - 1 : 0;
+      if (entry.replace(".", "").length < MAX_DIGITS && decimals < MAX_DECIMALS) setEntry(entry + key);
+    }
+    setFresh(false);
+  }
+
+  async function log() {
+    if (!valid) return;
+    const logged = roundAmount(amount);
+    const before = limitStatuses(events, tracker.limits, Date.now());
+    const after = limitStatuses(events, tracker.limits, Date.now(), logged);
+    const crossed = after.find((s, i) => s.state === "over" && before[i].state !== "over");
+    const id = await logEvent(tracker.id, logged);
+    setEntry("1");
+    setFresh(true);
+    const undo = { label: "Undo", run: () => void deleteEvent(id) };
+    if (crossed) {
+      navigator.vibrate?.([60, 80, 60]);
+      showToast(`Over your ${periodNoun(crossed.period)} limit: ${formatAmount(crossed.total)} of ${formatAmount(crossed.limit)}`, {
+        tone: "danger",
+        action: undo,
+        ms: 8000,
+      });
+    } else {
+      navigator.vibrate?.(20);
+      showToast(`Logged ${formatAmount(logged)}`, { action: undo });
+    }
+  }
+
+  return (
+    <main class="log">
+      <div class="log-status">
+        <div class="headline">
+          <span class="big" aria-label={`${formatAmount(today)} today`}>
+            {formatAmount(today)}
+            <span class="today-label">
+              {" "}
+              today
+            </span>
+          </span>
+          <span class="muted small">{last ? `Last ${timeAgo(last.ts, nowMs)}` : "Nothing logged yet"}</span>
+        </div>
+        {statuses.map((s) => (
+          <LimitMeter key={s.period} status={s} />
+        ))}
+      </div>
+
+      <div class="amount">
+        <span class="muted small">Amount</span>
+        <output class={`value ${fresh ? "fresh" : ""}`} aria-live="polite" aria-label={`Amount ${entry}`}>
+          {entry}
+        </output>
+      </div>
+
+      {wouldCross.length > 0 && (
+        <div class="preview" role="status">
+          <Icon name="alert" />
+          This would put you over your {wouldCross.map((s) => periodNoun(s.period)).join(" and ")} limit
+        </div>
+      )}
+
+      <div class="numpad">
+        {["7", "8", "9", "4", "5", "6", "1", "2", "3", ".", "0", "back"].map((key) => (
+          <button key={key} onClick={() => press(key)} aria-label={key === "back" ? "Backspace" : key === "." ? "Decimal point" : key}>
+            {key === "back" ? <Icon name="backspace" /> : key}
+          </button>
+        ))}
+      </div>
+
+      <button class={`btn primary block log-btn ${wouldCross.length ? "over" : ""}`} onClick={log} disabled={!valid}>
+        Log {valid ? formatAmount(amount) : ""}
+      </button>
+    </main>
+  );
+}
+
+// ---------------------------------------------------------------------------------------------
+// Trends
+
+type View = "day" | "week" | "month" | "hour";
+
+const VIEWS: Record<Exclude<View, "hour">, { unit: Unit; count: number; window: number; labelEvery: number; avgLabel: string; per: string }> = {
+  day: { unit: "day", count: 30, window: 7, labelEvery: 7, avgLabel: "7-day avg", per: "day" },
+  week: { unit: "week", count: 26, window: 4, labelEvery: 4, avgLabel: "4-week avg", per: "week" },
+  month: { unit: "month", count: 12, window: 3, labelEvery: 2, avgLabel: "3-month avg", per: "month" },
+};
+
+const HOUR_DAYS = 30;
+
+function TrendsTab({ tracker, events }: { tracker: WithId<Tracker>; events: UsageEvent[] }) {
+  const [view, setView] = useState<View>("day");
+  const nowMs = now.value;
+  const dataStart = Math.min(tracker.createdAt, events[0]?.ts ?? Infinity);
+
+  const data = useMemo(() => {
+    if (view === "hour") {
+      const days = Math.max(1, Math.min(HOUR_DAYS, Math.ceil((nowMs - startOf("day", dataStart).getTime()) / 86_400_000)));
+      const hours = hourOfDay(events, days, nowMs);
+      const points: ChartPoint[] = hours.map((total, h) => {
+        const date = new Date(2000, 0, 1, h);
+        return {
+          label: date.toLocaleTimeString(undefined, { hour: "numeric" }).replace(/\s/g, "").toLowerCase(),
+          title: `${date.toLocaleTimeString(undefined, { hour: "numeric" })} – ${new Date(2000, 0, 1, h + 1).toLocaleTimeString(undefined, { hour: "numeric" })}`,
+          total: roundAmount(total / days),
+          avg: null,
+          limit: null,
+        };
+      });
+      const peak = hours.indexOf(Math.max(...hours));
+      return { kind: "hour" as const, points, days, peakIndex: peak, peak: hours[peak] > 0 ? points[peak].title : null };
+    }
+
+    const { unit, count, window } = VIEWS[view];
+    const buckets = bucketize(events, unit, count, nowMs, window - 1);
+    const startIndex = buckets.findIndex((b, i) => i === buckets.length - 1 || buckets[i + 1].start.getTime() > dataStart);
+    const avg = rollingAverage(
+      buckets.map((b) => b.total),
+      window,
+      Math.max(0, startIndex),
+    );
+    const limit = view === "month" ? undefined : tracker.limits[view];
+    const points: ChartPoint[] = buckets.slice(window - 1).map((b, i) => ({
+      ...bucketLabels(unit, b.start),
+      total: roundAmount(b.total),
+      avg: avg[i + window - 1],
+      limit: limit && addUnits(unit, b.start, 1).getTime() > limitSince(limit) ? effectiveLimit(limit, b.start) : null,
+    }));
+
+    // Compare the last `window` periods (including the current one) with the `window` before.
+    const recent = bucketize(events, unit, window * 2, nowMs);
+    const sum = (bs: typeof recent) => bs.reduce((s, b) => s + b.total, 0);
+    const current = sum(recent.slice(window)) / window;
+    const previous = sum(recent.slice(0, window)) / window;
+    const hasPrevious = recent[window].start.getTime() > dataStart;
+    return { kind: "period" as const, points, current, previous: hasPrevious ? previous : null };
+  }, [view, events, nowMs, dataStart, tracker.limits]);
+
+  return (
+    <main class="content tab-content">
+      <div class="chips" role="group" aria-label="Chart view">
+        {(["day", "week", "month", "hour"] as const).map((v) => (
+          <button key={v} aria-pressed={view === v} onClick={() => setView(v)}>
+            {v === "day" ? "Daily" : v === "week" ? "Weekly" : v === "month" ? "Monthly" : "Time of day"}
+          </button>
+        ))}
+      </div>
+
+      {data.kind === "period" && view !== "hour" && (
+        <div class="tiles">
+          <div class="tile">
+            <span class="label">
+              Avg per {VIEWS[view].per}, last {VIEWS[view].window} {VIEWS[view].per}s
+            </span>
+            <span class="value">{formatAmount(data.current)}</span>
+            {data.previous !== null && <Delta current={data.current} previous={data.previous} />}
+          </div>
+          <div class="tile">
+            <span class="label">
+              Previous {VIEWS[view].window} {VIEWS[view].per}s
+            </span>
+            <span class="value">{data.previous === null ? "–" : formatAmount(data.previous)}</span>
+          </div>
+        </div>
+      )}
+      {data.kind === "hour" && (
+        <div class="tiles">
+          <div class="tile">
+            <span class="label">Busiest hour</span>
+            <span class="value text">
+              {data.peak ?? "–"}
+            </span>
+          </div>
+          <div class="tile">
+            <span class="label">Based on</span>
+            <span class="value text">
+              Last {data.days} {data.days === 1 ? "day" : "days"}
+            </span>
+          </div>
+        </div>
+      )}
+
+      <div class="card">
+        {view === "hour" ? (
+          <Chart points={data.points} totalLabel="Avg per day" labelEvery={6} labelFromStart initialSelected={data.kind === "hour" ? data.peakIndex : undefined} />
+        ) : (
+          <Chart points={data.points} totalLabel="Total" avgLabel={VIEWS[view].avgLabel} labelEvery={VIEWS[view].labelEvery} />
+        )}
+      </div>
+    </main>
+  );
+}
+
+/** When a limit took effect (so charts don't draw it over earlier history). */
+function limitSince(limit: Limit): number {
+  return limit.since ? fromDateInput(limit.since).getTime() : -Infinity;
+}
+
+function Delta({ current, previous }: { current: number; previous: number }) {
+  if (previous === 0) return <span class="delta muted">{current === 0 ? "No change" : "Up from 0"}</span>;
+  const change = (current - previous) / previous;
+  if (Math.abs(change) < 0.005) return <span class="delta muted">No change</span>;
+  const pct = `${Math.round(Math.abs(change) * 100)}%`;
+  return change < 0 ? <span class="delta down">↓ {pct} less</span> : <span class="delta up">↑ {pct} more</span>;
+}
+
+function bucketLabels(unit: Unit, start: Date): { label: string; title: string } {
+  if (unit === "day") {
+    return { label: formatDate(start, { month: "numeric", day: "numeric" }), title: formatDate(start, { weekday: "short", month: "short", day: "numeric" }) };
+  }
+  if (unit === "week") {
+    const end = addUnits("day", start, 6);
+    return {
+      label: formatDate(start, { month: "numeric", day: "numeric" }),
+      title: `Week of ${formatDate(start, { month: "short", day: "numeric" })} – ${formatDate(end, { month: "short", day: "numeric" })}`,
+    };
+  }
+  return { label: formatDate(start, { month: "short" }), title: formatDate(start, { month: "long", year: "numeric" }) };
+}
+
+// ---------------------------------------------------------------------------------------------
+// History
+
+const DAYS_PER_PAGE = 30;
+
+function HistoryTab({ events }: { events: WithId<UsageEvent>[] }) {
+  const [shownDays, setShownDays] = useState(DAYS_PER_PAGE);
+  const days = useMemo(() => {
+    const groups: { start: Date; total: number; entries: WithId<UsageEvent>[] }[] = [];
+    for (let i = events.length - 1; i >= 0; i--) {
+      const e = events[i];
+      const start = startOf("day", e.ts);
+      let group = groups[groups.length - 1];
+      if (!group || group.start.getTime() !== start.getTime()) groups.push((group = { start, total: 0, entries: [] }));
+      group.total += e.amount;
+      group.entries.push(e);
+    }
+    return groups;
+  }, [events]);
+
+  async function remove(event: WithId<UsageEvent>) {
+    const removed = await deleteEvent(event.id);
+    if (removed) showToast(`Deleted ${formatAmount(removed.amount)} at ${formatTime(removed.ts)}`, { action: { label: "Undo", run: () => void restoreEvent(event.id, removed) } });
+  }
+
+  if (days.length === 0) {
+    return (
+      <main class="content">
+        <p class="empty">No entries yet.</p>
+      </main>
+    );
+  }
+  return (
+    <main class="content tab-content">
+      {days.slice(0, shownDays).map((day) => (
+        <section key={day.start.getTime()} class="day-group">
+          <div class="day-head">
+            <span>{formatDate(day.start, { weekday: "short", month: "short", day: "numeric", year: day.start.getFullYear() === new Date().getFullYear() ? undefined : "numeric" })}</span>
+            <span>Total {formatAmount(day.total)}</span>
+          </div>
+          <div class="entries">
+            {day.entries.map((e) => (
+              <div key={e.id} class="entry">
+                <span class="time">{formatTime(e.ts)}</span>
+                <span class="amt">{formatAmount(e.amount)}</span>
+                <button class="icon-btn" onClick={() => remove(e)} aria-label={`Delete ${formatAmount(e.amount)} at ${formatTime(e.ts)}`}>
+                  <Icon name="trash" />
+                </button>
+              </div>
+            ))}
+          </div>
+        </section>
+      ))}
+      {days.length > shownDays && (
+        <button class="btn block" onClick={() => setShownDays(shownDays + DAYS_PER_PAGE)}>
+          Show older
+        </button>
+      )}
+    </main>
+  );
+}

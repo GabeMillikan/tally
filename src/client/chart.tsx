@@ -1,0 +1,194 @@
+// SVG column chart: totals as bars, an optional rolling-average line, and an optional (possibly
+// stepped, for tapering limits) limit line. Tap or arrow-key a column to read its values.
+
+import { useEffect, useLayoutEffect, useRef, useState } from "preact/hooks";
+import { formatAmount } from "./stats";
+
+export interface ChartPoint {
+  /** Short axis label. */
+  label: string;
+  /** Full description for the readout, e.g. "Mon, Nov 30". */
+  title: string;
+  total: number;
+  avg: number | null;
+  limit: number | null;
+}
+
+interface Props {
+  points: ChartPoint[];
+  totalLabel: string;
+  avgLabel?: string;
+  /** Show an axis label every `labelEvery` columns, counted back from the last (or from the first). */
+  labelEvery: number;
+  labelFromStart?: boolean;
+  /** Column selected initially (defaults to the last). */
+  initialSelected?: number;
+}
+
+const HEIGHT = 200;
+const PAD = { top: 12, right: 6, bottom: 22, left: 34 };
+
+export function Chart({ points, totalLabel, avgLabel, labelEvery, labelFromStart, initialSelected }: Props) {
+  const ref = useRef<HTMLDivElement>(null);
+  const [width, setWidth] = useState(320);
+  const [selected, setSelected] = useState(initialSelected ?? points.length - 1);
+
+  useLayoutEffect(() => {
+    const el = ref.current!;
+    setWidth(el.clientWidth);
+    const observer = new ResizeObserver(() => setWidth(el.clientWidth));
+    observer.observe(el);
+    return () => observer.disconnect();
+  }, []);
+  useEffect(() => setSelected(initialSelected ?? points.length - 1), [points.length, labelEvery, initialSelected]);
+
+  const hasAvg = points.some((p) => p.avg !== null);
+  const hasLimit = points.some((p) => p.limit !== null);
+  const max = Math.max(1, ...points.map((p) => Math.max(p.total, p.avg ?? 0, p.limit ?? 0)));
+  const ticks = niceTicks(max);
+  const top = ticks[ticks.length - 1];
+
+  const plotW = Math.max(1, width - PAD.left - PAD.right);
+  const plotH = HEIGHT - PAD.top - PAD.bottom;
+  const slot = plotW / points.length;
+  const barW = Math.max(2, Math.min(24, slot - 2));
+  const x = (i: number) => PAD.left + slot * i + slot / 2;
+  const y = (v: number) => PAD.top + plotH - (v / top) * plotH;
+  const baseline = y(0);
+
+  const avgPath = linePath(points.map((p, i) => (p.avg === null ? null : [x(i), y(p.avg)])));
+  const limitPath = stepPath(points.map((p) => p.limit), (i) => PAD.left + slot * i, y);
+  const lastAvg = [...points.keys()].reverse().find((i) => points[i].avg !== null);
+
+  const point = points[Math.min(selected, points.length - 1)];
+  const select = (i: number) => setSelected(Math.max(0, Math.min(points.length - 1, i)));
+
+  return (
+    <div class="chart-card">
+      <div class="readout" aria-live="polite">
+        <span class="when">{point?.title}</span>
+        <span>
+          {totalLabel} <b>{formatAmount(point?.total ?? 0)}</b>
+        </span>
+        {point?.avg !== null && point?.avg !== undefined && (
+          <span>
+            {avgLabel} <b>{formatAmount(point.avg)}</b>
+          </span>
+        )}
+        {point?.limit !== null && point?.limit !== undefined && (
+          <span>
+            Limit <b>{formatAmount(point.limit)}</b>
+          </span>
+        )}
+      </div>
+      <div
+        class="chart"
+        ref={ref}
+        tabIndex={0}
+        role="group"
+        aria-label={`${totalLabel} chart. Use left and right arrow keys to inspect values.`}
+        onKeyDown={(e) => {
+          if (e.key === "ArrowLeft") select(selected - 1);
+          else if (e.key === "ArrowRight") select(selected + 1);
+          else return;
+          e.preventDefault();
+        }}
+      >
+        <svg width={width} height={HEIGHT} aria-hidden="true">
+          {ticks.map((t) => (
+            <g key={t}>
+              <line x1={PAD.left} x2={width - PAD.right} y1={y(t)} y2={y(t)} stroke={t === 0 ? "var(--axis)" : "var(--grid)"} stroke-width="1" />
+              <text x={PAD.left - 6} y={y(t)} dy="0.32em" text-anchor="end">
+                {formatTick(t)}
+              </text>
+            </g>
+          ))}
+          <rect x={PAD.left + slot * selected} y={PAD.top} width={slot} height={plotH} rx="4" fill="var(--surface-2)" />
+          {points.map((p, i) =>
+            p.total > 0 ? <path key={i} d={columnPath(x(i) - barW / 2, baseline, barW, baseline - y(p.total))} fill="var(--accent)" /> : null,
+          )}
+          {limitPath && <path d={limitPath} fill="none" stroke="var(--critical)" stroke-width="1.5" stroke-dasharray="5 4" />}
+          {avgPath && <path d={avgPath} fill="none" stroke="var(--series-2)" stroke-width="2" stroke-linejoin="round" stroke-linecap="round" />}
+          {lastAvg !== undefined && (
+            <circle cx={x(lastAvg)} cy={y(points[lastAvg].avg!)} r="4" fill="var(--series-2)" stroke="var(--surface)" stroke-width="2" />
+          )}
+          {points.map((p, i) =>
+            (labelFromStart ? i : points.length - 1 - i) % labelEvery === 0 ? (
+              <text key={i} x={x(i)} y={HEIGHT - 6} text-anchor="middle">
+                {p.label}
+              </text>
+            ) : null,
+          )}
+          {points.map((_, i) => (
+            <rect key={i} x={PAD.left + slot * i} y={0} width={slot} height={HEIGHT} fill="transparent" onPointerDown={() => select(i)} />
+          ))}
+        </svg>
+      </div>
+      <div class="legend">
+        <span>
+          <i class="key key-bar" /> {totalLabel}
+        </span>
+        {hasAvg && avgLabel && (
+          <span>
+            <i class="key key-line" /> {avgLabel}
+          </span>
+        )}
+        {hasLimit && (
+          <span>
+            <i class="key key-limit" /> Limit
+          </span>
+        )}
+      </div>
+    </div>
+  );
+}
+
+/** A column with 4px rounded corners at the data end and a square baseline. */
+function columnPath(x: number, base: number, w: number, h: number): string {
+  const r = Math.min(4, w / 2, h);
+  return `M${x},${base} V${base - h + r} Q${x},${base - h} ${x + r},${base - h} H${x + w - r} Q${x + w},${base - h} ${x + w},${base - h + r} V${base} Z`;
+}
+
+function linePath(points: ([number, number] | null)[]): string {
+  let d = "";
+  let pen = false;
+  for (const p of points) {
+    if (!p) {
+      pen = false;
+      continue;
+    }
+    d += `${pen ? "L" : "M"}${p[0]},${p[1]} `;
+    pen = true;
+  }
+  return d.trim();
+}
+
+/** Horizontal segment across each column's slot, joined by vertical steps where the value changes. */
+function stepPath(values: (number | null)[], slotStart: (i: number) => number, y: (v: number) => number): string {
+  let d = "";
+  let prev: number | null = null;
+  values.forEach((v, i) => {
+    if (v === null) {
+      prev = null;
+      return;
+    }
+    d += prev === null ? `M${slotStart(i)},${y(v)} ` : `V${y(v)} `;
+    d += `H${slotStart(i + 1)} `;
+    prev = v;
+  });
+  return d.trim();
+}
+
+function niceTicks(max: number): number[] {
+  const rough = max / 3;
+  const magnitude = 10 ** Math.floor(Math.log10(rough));
+  const step = [1, 2, 5, 10].map((m) => m * magnitude).find((s) => s >= rough) ?? 10 * magnitude;
+  const ticks: number[] = [];
+  for (let t = 0; t < max + step * 0.999; t += step) ticks.push(Math.round(t * 1e6) / 1e6);
+  return ticks;
+}
+
+function formatTick(value: number): string {
+  if (value >= 10_000) return `${Math.round(value / 1000)}K`;
+  return formatAmount(value);
+}
