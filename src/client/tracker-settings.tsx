@@ -7,6 +7,7 @@ import { TopBar, formatDate, goBack, navigate, now, showToast } from "./ui";
 /** Form state for one limit; numbers are kept as strings while editing. */
 interface LimitForm {
   enabled: boolean;
+  since?: string;
   value: string;
   tapering: boolean;
   step: string;
@@ -18,6 +19,7 @@ interface LimitForm {
 function toForm(limit: Limit | undefined, period: Period): LimitForm {
   return {
     enabled: !!limit,
+    since: limit?.since,
     value: limit ? String(limit.value) : period === "day" ? "10" : "50",
     tapering: !!limit?.taper,
     step: String(limit?.taper?.step ?? 1),
@@ -32,7 +34,8 @@ function fromForm(form: LimitForm): Limit | null | string {
   if (!form.enabled) return null;
   const value = Number(form.value);
   if (form.value.trim() === "" || !(value >= 0)) return "Enter a limit of 0 or more.";
-  if (!form.tapering) return { value };
+  const since = form.since ?? toDateInput(new Date());
+  if (!form.tapering) return { value, since };
   const step = Number(form.step);
   const everyDays = Number(form.everyDays);
   const floor = Number(form.floor);
@@ -40,7 +43,7 @@ function fromForm(form: LimitForm): Limit | null | string {
   if (!Number.isInteger(everyDays) || everyDays < 1) return "Reduce every 1 or more whole days.";
   if (form.floor.trim() === "" || !(floor >= 0) || floor > value) return "The lowest limit must be between 0 and the starting limit.";
   if (!/^\d{4}-\d{2}-\d{2}$/.test(form.startDate)) return "Choose a start date.";
-  return { value, taper: { step, everyDays, floor, startDate: form.startDate } };
+  return { value, since, taper: { step, everyDays, floor, startDate: form.startDate } };
 }
 
 export function TrackerSettings({ id }: { id: string }) {
@@ -102,7 +105,7 @@ export function TrackerSettings({ id }: { id: string }) {
           Save
         </button>
 
-        <div class="settings-group" style={{ marginTop: 24 }}>
+        <div class="settings-group" style={{ marginTop: "24px" }}>
           <button type="button" class="btn danger block" onClick={remove}>
             {confirmDelete ? `Tap again to delete ${count} ${count === 1 ? "entry" : "entries"} permanently` : "Delete tracker"}
           </button>

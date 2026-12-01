@@ -100,7 +100,7 @@ function SyncIndicator() {
     state === "syncing" ? "Syncing" : state === "offline" ? "Offline" : state === "error" || state === "signedOut" ? "Not synced" : pending ? "Saving" : "Synced";
   const cls = state === "syncing" ? "syncing" : state === "idle" ? "" : "problem";
   return (
-    <button class={`sync-dot ${cls}`} style={{ border: 0, background: "none", minHeight: 44 }} onClick={() => void syncNow()} aria-label={`${label}. Tap to sync now.`}>
+    <button class={`sync-dot ${cls}`} onClick={() => void syncNow()} aria-label={`${label}. Tap to sync now.`}>
       {label}
     </button>
   );

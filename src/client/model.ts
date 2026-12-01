@@ -16,6 +16,8 @@ export interface Taper {
 export interface Limit {
   /** The limit, or the starting limit if tapering. */
   value: number;
+  /** Local date (YYYY-MM-DD) the limit was turned on. Charts don't show it before then. */
+  since?: string;
   taper?: Taper;
 }
 

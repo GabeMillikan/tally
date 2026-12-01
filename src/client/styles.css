@@ -429,6 +429,9 @@ p {
 
 .sync-dot {
   display: inline-flex;
+  min-height: 44px;
+  border: 0;
+  background: none;
   align-items: center;
   gap: 6px;
   font-size: 13px;
@@ -593,6 +596,12 @@ p {
   gap: 12px;
 }
 
+.log-status .today-label {
+  font-size: 16px;
+  font-weight: 500;
+  color: var(--text-2);
+}
+
 .log-status .big {
   font-size: 40px;
   font-weight: 650;
@@ -699,6 +708,14 @@ p {
   font-weight: 650;
 }
 
+.tile .value.text {
+  font-size: 18px;
+}
+
+.tab-content {
+  padding-top: 16px;
+}
+
 .delta {
   font-size: 14px;
   font-weight: 600;
@@ -759,21 +776,21 @@ p {
   flex: none;
 }
 
-.key.bar {
+.key-bar {
   width: 10px;
   height: 10px;
   border-radius: 2px;
   background: var(--accent);
 }
 
-.key.line {
+.key-line {
   width: 16px;
   height: 2px;
   border-radius: 1px;
   background: var(--series-2);
 }
 
-.key.limit {
+.key-limit {
   width: 16px;
   height: 0;
   border-top: 2px dashed var(--critical);
@@ -875,7 +892,7 @@ p {
 .toast {
   position: fixed;
   left: 50%;
-  bottom: calc(16px + env(safe-area-inset-bottom));
+  top: calc(8px + env(safe-area-inset-top));
   transform: translateX(-50%);
   z-index: 20;
   display: flex;
@@ -921,7 +938,7 @@ p {
 @keyframes toast-in {
   from {
     opacity: 0;
-    transform: translate(-50%, 8px);
+    transform: translate(-50%, -8px);
   }
 }
 

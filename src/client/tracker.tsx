@@ -1,12 +1,13 @@
 import { useMemo, useState } from "preact/hooks";
 import { Chart, type ChartPoint } from "./chart";
-import type { Tracker, UsageEvent } from "./model";
+import type { Limit, Tracker, UsageEvent } from "./model";
 import { deleteEvent, eventsFor, logEvent, restoreEvent, trackers, type WithId } from "./store";
 import {
   addUnits,
   bucketize,
   effectiveLimit,
   formatAmount,
+  fromDateInput,
   hourOfDay,
   limitStatuses,
   rollingAverage,
@@ -120,7 +121,7 @@ function LogTab({ tracker, events }: { tracker: WithId<Tracker>; events: UsageEv
         <div class="headline">
           <span class="big" aria-label={`${formatAmount(today)} today`}>
             {formatAmount(today)}
-            <span class="muted" style={{ fontSize: 16, fontWeight: 500 }}>
+            <span class="today-label">
               {" "}
               today
             </span>
@@ -194,7 +195,7 @@ function TrendsTab({ tracker, events }: { tracker: WithId<Tracker>; events: Usag
         };
       });
       const peak = hours.indexOf(Math.max(...hours));
-      return { kind: "hour" as const, points, days, peak: hours[peak] > 0 ? points[peak].title : null };
+      return { kind: "hour" as const, points, days, peakIndex: peak, peak: hours[peak] > 0 ? points[peak].title : null };
     }
 
     const { unit, count, window } = VIEWS[view];
@@ -210,7 +211,7 @@ function TrendsTab({ tracker, events }: { tracker: WithId<Tracker>; events: Usag
       ...bucketLabels(unit, b.start),
       total: roundAmount(b.total),
       avg: avg[i + window - 1],
-      limit: limit ? effectiveLimit(limit, b.start) : null,
+      limit: limit && addUnits(unit, b.start, 1).getTime() > limitSince(limit) ? effectiveLimit(limit, b.start) : null,
     }));
 
     // Compare the last `window` periods (including the current one) with the `window` before.
@@ -223,7 +224,7 @@ function TrendsTab({ tracker, events }: { tracker: WithId<Tracker>; events: Usag
   }, [view, events, nowMs, dataStart, tracker.limits]);
 
   return (
-    <main class="content" style={{ paddingTop: 16 }}>
+    <main class="content tab-content">
       <div class="chips" role="group" aria-label="Chart view">
         {(["day", "week", "month", "hour"] as const).map((v) => (
           <button key={v} aria-pressed={view === v} onClick={() => setView(v)}>
@@ -253,13 +254,13 @@ function TrendsTab({ tracker, events }: { tracker: WithId<Tracker>; events: Usag
         <div class="tiles">
           <div class="tile">
             <span class="label">Busiest hour</span>
-            <span class="value" style={{ fontSize: 20 }}>
+            <span class="value text">
               {data.peak ?? "–"}
             </span>
           </div>
           <div class="tile">
             <span class="label">Based on</span>
-            <span class="value" style={{ fontSize: 20 }}>
+            <span class="value text">
               Last {data.days} {data.days === 1 ? "day" : "days"}
             </span>
           </div>
@@ -268,13 +269,18 @@ function TrendsTab({ tracker, events }: { tracker: WithId<Tracker>; events: Usag
 
       <div class="card">
         {view === "hour" ? (
-          <Chart points={data.points} totalLabel="Avg per day" labelEvery={6} />
+          <Chart points={data.points} totalLabel="Avg per day" labelEvery={6} labelFromStart initialSelected={data.kind === "hour" ? data.peakIndex : undefined} />
         ) : (
           <Chart points={data.points} totalLabel="Total" avgLabel={VIEWS[view].avgLabel} labelEvery={VIEWS[view].labelEvery} />
         )}
       </div>
     </main>
   );
+}
+
+/** When a limit took effect (so charts don't draw it over earlier history). */
+function limitSince(limit: Limit): number {
+  return limit.since ? fromDateInput(limit.since).getTime() : -Infinity;
 }
 
 function Delta({ current, previous }: { current: number; previous: number }) {
@@ -332,7 +338,7 @@ function HistoryTab({ events }: { events: WithId<UsageEvent>[] }) {
     );
   }
   return (
-    <main class="content" style={{ paddingTop: 16 }}>
+    <main class="content tab-content">
       {days.slice(0, shownDays).map((day) => (
         <section key={day.start.getTime()} class="day-group">
           <div class="day-head">

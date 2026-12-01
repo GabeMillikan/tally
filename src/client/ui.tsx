@@ -58,7 +58,7 @@ export function ToastView() {
   if (!t) return null;
   return (
     <div class={`toast ${t.tone}`} role="status" aria-live="polite">
-      <span class="msg">
+      <span class="msg" onClick={() => (toast.value = null)}>
         {t.tone === "danger" && <Icon name="alert" />}
         {t.message}
       </span>
