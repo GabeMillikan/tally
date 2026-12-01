@@ -164,6 +164,9 @@ export function roundAmount(value: number): number {
   return Math.round(value * 1e6) / 1e6;
 }
 
+/** Whole numbers show as integers; anything fractional always shows exactly 3 decimals (e.g. 0.250 for 250 mg). */
 export function formatAmount(value: number): string {
-  return roundAmount(value).toLocaleString(undefined, { maximumFractionDigits: 2 });
+  const rounded = Math.round(value * 1000) / 1000;
+  const digits = Number.isInteger(rounded) ? 0 : 3;
+  return rounded.toLocaleString(undefined, { minimumFractionDigits: digits, maximumFractionDigits: digits });
 }

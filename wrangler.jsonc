@@ -11,8 +11,7 @@
     "run_worker_first": ["/api/*", "/auth/*"]
   },
   "vars": {
-    // Public OAuth client ID (not a secret). GOOGLE_CLIENT_SECRET is set via `wrangler secret put`.
-    "GOOGLE_CLIENT_ID": ""
+    "GOOGLE_CLIENT_ID": "89943242061-iug26qikgpha2ojvlbo3p397sbhvi3rg.apps.googleusercontent.com"
   },
   "d1_databases": [
     {

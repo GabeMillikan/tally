@@ -152,14 +152,36 @@ export function formatTime(ts: number): string {
   return new Date(ts).toLocaleTimeString(undefined, { hour: "numeric", minute: "2-digit" });
 }
 
+// ---------- Password forms ----------
+
+/**
+ * Password managers (Dashlane, 1Password, Chrome…) file a saved password under a username, and skip forms that
+ * have none. The app never sees the account email, so every password form carries this fixed, hidden username
+ * so the encryption password gets saved and filled as one consistent entry.
+ */
+export function PasswordUsername() {
+  return (
+    <input
+      type="text"
+      name="username"
+      autoComplete="username"
+      value="Tally encryption password"
+      readOnly
+      hidden
+      aria-hidden="true"
+      tabIndex={-1}
+    />
+  );
+}
+
 // ---------- Icons ----------
 
 const ICONS: Record<string, string> = {
   back: "M15 5l-7 7 7 7",
-  gear: "M12 15.5a3.5 3.5 0 100-7 3.5 3.5 0 000 7z M19.4 13.5l1.6 1.2-2 3.4-1.9-.7a7.6 7.6 0 01-2 1.2L14.8 21h-4l-.3-2.1a7.6 7.6 0 01-2-1.2l-1.9.7-2-3.4 1.6-1.2a7.7 7.7 0 010-3l-1.6-1.2 2-3.4 1.9.7a7.6 7.6 0 012-1.2L10.8 3h4l.3 2.1a7.6 7.6 0 012 1.2l1.9-.7 2 3.4-1.6 1.2a7.7 7.7 0 010 3z",
+  gear: "M12 15a3 3 0 100-6 3 3 0 000 6z M18.74 9.46 L21.27 9.93 L21.27 14.07 L18.74 14.54 L18.56 14.97 L20.02 17.09 L17.09 20.02 L14.97 18.56 L14.54 18.74 L14.07 21.27 L9.93 21.27 L9.46 18.74 L9.03 18.56 L6.91 20.02 L3.98 17.09 L5.44 14.97 L5.26 14.54 L2.73 14.07 L2.73 9.93 L5.26 9.46 L5.44 9.03 L3.98 6.91 L6.91 3.98 L9.03 5.44 L9.46 5.26 L9.93 2.73 L14.07 2.73 L14.54 5.26 L14.97 5.44 L17.09 3.98 L20.02 6.91 L18.56 9.03z",
   plus: "M12 5v14 M5 12h14",
   trash: "M4 7h16 M10 11v6 M14 11v6 M6 7l1 13h10l1-13 M9 7V4h6v3",
-  backspace: "M21 5H8l-6 7 6 7h13z M12 9l6 6 M18 9l-6 6",
+  backspace: "M22 5H9l-7 7 7 7h13z M13 9.5l5 5 M18 9.5l-5 5",
   alert: "M12 3l10 18H2z M12 10v5 M12 18v.01",
   lock: "M6 11h12v10H6z M8 11V7a4 4 0 018 0v4",
   shield: "M12 3l8 3v6c0 5-3.5 8-8 9-4.5-1-8-4-8-9V6z M9 12l2 2 4-4",
