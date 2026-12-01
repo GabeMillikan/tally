@@ -950,3 +950,19 @@ p {
     transition: none !important;
   }
 }
+
+/* Invisible but still "present" for password managers, which skip display:none fields. See PasswordUsername. */
+.pm-username {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  padding: 0;
+  margin: -1px;
+  border: 0;
+  overflow: hidden;
+  clip: rect(0 0 0 0);
+  clip-path: inset(50%);
+  white-space: nowrap;
+  opacity: 0;
+  pointer-events: none;
+}

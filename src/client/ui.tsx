@@ -157,7 +157,8 @@ export function formatTime(ts: number): string {
 /**
  * Password managers (Dashlane, 1Password, Chrome…) file a saved password under a username, and skip forms that
  * have none. The app never sees the account email, so every password form carries this fixed, hidden username
- * so the encryption password gets saved and filled as one consistent entry.
+ * so the encryption password gets saved and filled as one consistent entry. It's visually hidden rather than
+ * display:none / readOnly, because some managers (Dashlane) ignore fields that are hidden or read-only.
  */
 export function PasswordUsername() {
   return (
@@ -165,9 +166,8 @@ export function PasswordUsername() {
       type="text"
       name="username"
       autoComplete="username"
-      value="Tally encryption password"
-      readOnly
-      hidden
+      class="pm-username"
+      defaultValue="Tally encryption password"
       aria-hidden="true"
       tabIndex={-1}
     />
