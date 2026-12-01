@@ -187,6 +187,14 @@ export async function deleteEvent(id: string): Promise<UsageEvent | null> {
   return data;
 }
 
+/** Changes an entry's time or amount. Returns the entry as it was, for undo. */
+export async function updateEvent(id: string, patch: Partial<Pick<UsageEvent, "ts" | "amount">>): Promise<UsageEvent | null> {
+  const data = records.get(id)?.data;
+  if (!isUsageEvent(data)) return null;
+  await put([{ id, data: { ...data, ...patch } }]);
+  return data;
+}
+
 export async function restoreEvent(id: string, event: UsageEvent): Promise<void> {
   await put([{ id, data: event }]);
 }

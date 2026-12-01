@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { UsageEvent } from "../src/client/model";
-import { bucketize, hourOfDay, limitStatus, rollingAverage, startOf, toDateInput } from "../src/client/stats";
+import { bucketize, fromDateTimeInput, hourOfDay, limitStatus, rollingAverage, startOf, toDateInput, toDateTimeInput } from "../src/client/stats";
 
 const at = (y: number, m: number, d: number, h = 12) => new Date(y, m - 1, d, h).getTime();
 const ev = (ts: number, amount = 1): UsageEvent => ({ type: "event", trackerId: "t", ts, amount });
@@ -62,5 +62,15 @@ describe("limitStatus", () => {
     expect(limitStatus(events, { value: 3, window: 1, unit: "day" }, now, 1.5)!.state).toBe("over");
     expect(limitStatus([], { value: 0, window: 1, unit: "day" }, now)!.state).toBe("ok");
     expect(limitStatus(events, undefined, now)).toBeNull();
+  });
+});
+
+describe("date-time inputs", () => {
+  it("round-trips local times at minute precision", () => {
+    const date = new Date(2026, 2, 8, 9, 5, 42);
+    expect(toDateTimeInput(date)).toBe("2026-03-08T09:05");
+    expect(fromDateTimeInput("2026-03-08T09:05")?.getTime()).toBe(new Date(2026, 2, 8, 9, 5).getTime());
+    expect(fromDateTimeInput("2026-03-08T09:05:30")?.getTime()).toBe(new Date(2026, 2, 8, 9, 5, 30).getTime());
+    expect(fromDateTimeInput("")).toBeNull();
   });
 });

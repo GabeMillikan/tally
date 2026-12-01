@@ -39,6 +39,21 @@ export function fromDateInput(value: string): Date {
   return new Date(y, m - 1, d);
 }
 
+/** A local date and time as a datetime-local input value (YYYY-MM-DDTHH:mm). */
+export function toDateTimeInput(date: Date): string {
+  const h = String(date.getHours()).padStart(2, "0");
+  const min = String(date.getMinutes()).padStart(2, "0");
+  return `${toDateInput(date)}T${h}:${min}`;
+}
+
+/** Parses a datetime-local input value as local time. Returns null if it isn't one. */
+export function fromDateTimeInput(value: string): Date | null {
+  const match = /^(\d{4})-(\d{2})-(\d{2})T(\d{2}):(\d{2})(?::(\d{2}))?/.exec(value);
+  if (!match) return null;
+  const [y, m, d, h, min, s] = match.slice(1).map((part) => Number(part ?? 0));
+  return new Date(y, m - 1, d, h, min, s);
+}
+
 export interface Bucket {
   start: Date;
   total: number;

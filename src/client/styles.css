@@ -220,6 +220,19 @@ p {
   font-size: 17px;
 }
 
+/* iOS gives date inputs an intrinsic minimum width (wider than narrow screens) and centers the value. */
+.input[type="datetime-local"] {
+  display: block;
+  min-width: 0;
+  line-height: 46px;
+  appearance: none;
+  -webkit-appearance: none;
+}
+
+.input[type="datetime-local"]::-webkit-date-and-time-value {
+  text-align: left;
+}
+
 .input:focus {
   outline: 2px solid var(--accent);
   outline-offset: -1px;
@@ -901,8 +914,16 @@ p {
   display: flex;
   align-items: center;
   gap: 12px;
+  width: 100%;
   min-height: 52px;
-  padding: 0 4px 0 16px;
+  padding: 0 14px 0 16px;
+  border: 0;
+  background: none;
+  text-align: left;
+}
+
+.entry:active {
+  background: var(--surface-press);
 }
 
 .entry + .entry {
@@ -918,7 +939,9 @@ p {
   font-weight: 600;
 }
 
-.entry .icon-btn {
+.entry .icon {
+  width: 20px;
+  height: 20px;
   color: var(--text-2);
 }
 

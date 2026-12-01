@@ -1,7 +1,7 @@
 import { useMemo, useState } from "preact/hooks";
 import { Chart, type ChartPoint } from "./chart";
 import type { Limit, Tracker, UsageEvent } from "./model";
-import { deleteEvent, eventsFor, logEvent, restoreEvent, trackers, type WithId } from "./store";
+import { deleteEvent, eventsFor, logEvent, trackers, type WithId } from "./store";
 import {
   addUnits,
   bucketize,
@@ -335,11 +335,6 @@ function HistoryTab({ events }: { events: WithId<UsageEvent>[] }) {
     return groups;
   }, [events]);
 
-  async function remove(event: WithId<UsageEvent>) {
-    const removed = await deleteEvent(event.id);
-    if (removed) showToast(`Deleted ${formatAmount(removed.amount)} at ${formatTime(removed.ts)}`, { action: { label: "Undo", run: () => void restoreEvent(event.id, removed) } });
-  }
-
   if (days.length === 0) {
     return (
       <main class="content">
@@ -357,13 +352,11 @@ function HistoryTab({ events }: { events: WithId<UsageEvent>[] }) {
           </div>
           <div class="entries">
             {day.entries.map((e) => (
-              <div key={e.id} class="entry">
+              <button key={e.id} class="entry" onClick={() => navigate(`/t/${e.trackerId}/entry/${e.id}`)} aria-label={`Edit ${formatAmount(e.amount)} at ${formatTime(e.ts)}`}>
                 <span class="time">{formatTime(e.ts)}</span>
                 <span class="amt">{formatAmount(e.amount)}</span>
-                <button class="icon-btn" onClick={() => remove(e)} aria-label={`Delete ${formatAmount(e.amount)} at ${formatTime(e.ts)}`}>
-                  <Icon name="trash" />
-                </button>
-              </div>
+                <Icon name="edit" />
+              </button>
             ))}
           </div>
         </section>
