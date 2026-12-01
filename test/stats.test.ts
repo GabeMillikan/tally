@@ -40,9 +40,9 @@ describe("bucketize", () => {
 });
 
 describe("rollingAverage", () => {
-  it("averages a trailing window", () => {
-    expect(rollingAverage([1, 2, 3, 4], 2)).toEqual([null, 1.5, 2.5, 3.5]);
-    expect(rollingAverage([1, 2, 3, 4], 2, 2)).toEqual([null, null, null, 3.5]);
+  it("averages a trailing window that never reaches back before the data starts", () => {
+    expect(rollingAverage([1, 2, 3, 4], 2)).toEqual([1, 1.5, 2.5, 3.5]);
+    expect(rollingAverage([9, 9, 3, 4, 5], 2, 2)).toEqual([null, null, 3, 3.5, 4.5]);
   });
 });
 
@@ -89,5 +89,6 @@ describe("limitStatuses", () => {
       { period: "week", total: 5, limit: 5, state: "at" },
     ]);
     expect(limitStatuses(events, { day: { value: 3 } }, now, 1.5)[0].state).toBe("over");
+    expect(limitStatuses([], { day: { value: 0 } }, now)[0].state).toBe("ok");
   });
 });

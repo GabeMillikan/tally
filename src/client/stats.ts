@@ -69,14 +69,22 @@ export function bucketize(events: UsageEvent[], unit: Unit, count: number, now: 
   return buckets;
 }
 
-/** Trailing mean over `window` values; null until enough history exists (or before `firstValid`). */
-export function rollingAverage(values: number[], window: number, firstValid = 0): (number | null)[] {
+/**
+ * Trailing mean over up to `window` values. Data is assumed to start at index `dataStart`: earlier
+ * entries are null, and the window only reaches back to `dataStart` (so a new tracker's average
+ * isn't dragged down by days before it existed).
+ */
+export function rollingAverage(values: number[], window: number, dataStart = 0): (number | null)[] {
   const out: (number | null)[] = [];
   let sum = 0;
   for (let i = 0; i < values.length; i++) {
+    if (i < dataStart) {
+      out.push(null);
+      continue;
+    }
     sum += values[i];
-    if (i >= window) sum -= values[i - window];
-    out.push(i >= window - 1 && i - window + 1 >= firstValid ? sum / window : null);
+    if (i - window >= dataStart) sum -= values[i - window];
+    out.push(sum / Math.min(window, i - dataStart + 1));
   }
   return out;
 }
@@ -123,7 +131,7 @@ export interface LimitStatus {
   period: Period;
   total: number;
   limit: number;
-  /** "ok" under the limit, "at" exactly at it, "over" past it. */
+  /** "ok" under the limit, "at" exactly at a non-zero limit, "over" past it. */
   state: "ok" | "at" | "over";
 }
 
@@ -146,7 +154,7 @@ export function limitStatuses(
     const start = startOf(period, now);
     const total = roundAmount(sumSince(events, start.getTime()) + pending);
     const value = effectiveLimit(limit, start);
-    statuses.push({ period, total, limit: value, state: total > value ? "over" : total === value ? "at" : "ok" });
+    statuses.push({ period, total, limit: value, state: total > value ? "over" : total === value && value > 0 ? "at" : "ok" });
   }
   return statuses;
 }
