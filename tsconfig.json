@@ -1,12 +1,15 @@
 {
   "compilerOptions": {
     "target": "es2022",
-    "lib": ["es2022"],
-    "module": "es2022",
+    "lib": ["es2022", "dom", "dom.iterable"],
+    "module": "esnext",
     "moduleResolution": "bundler",
+    "jsx": "react-jsx",
+    "jsxImportSource": "preact",
     "strict": true,
     "noEmit": true,
-    "types": ["./worker-configuration.d.ts"]
+    "skipLibCheck": true,
+    "types": ["vite/client"]
   },
-  "include": ["src", "worker-configuration.d.ts"]
+  "include": ["src/client", "src/shared", "test"]
 }
