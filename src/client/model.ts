@@ -1,31 +1,21 @@
 // Plaintext record shapes. These only ever exist on the device; the server sees ciphertext.
 
-export type Period = "day" | "week";
+export type WindowUnit = "hour" | "day";
 
-export interface Taper {
-  /** Amount the limit drops by at each step. */
-  step: number;
-  /** Days between steps. */
-  everyDays: number;
-  /** The limit never drops below this. */
-  floor: number;
-  /** Local date (YYYY-MM-DD) the taper starts from. */
-  startDate: string;
-}
-
+/** At most `value` in any rolling window of `window` `unit`s (e.g. 10 within the last 24 hours). */
 export interface Limit {
-  /** The limit, or the starting limit if tapering. */
   value: number;
+  window: number;
+  unit: WindowUnit;
   /** Local date (YYYY-MM-DD) the limit was turned on. Charts don't show it before then. */
   since?: string;
-  taper?: Taper;
 }
 
 export interface Tracker {
   type: "tracker";
   name: string;
   createdAt: number;
-  limits: Partial<Record<Period, Limit>>;
+  limit?: Limit;
 }
 
 export interface UsageEvent {
@@ -45,3 +35,4 @@ export function isTracker(value: unknown): value is Tracker {
 export function isUsageEvent(value: unknown): value is UsageEvent {
   return typeof value === "object" && value !== null && (value as UsageEvent).type === "event";
 }
+

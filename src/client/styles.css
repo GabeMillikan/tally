@@ -873,12 +873,6 @@ p {
   gap: 12px;
 }
 
-.limit-editor .grid {
-  display: grid;
-  grid-template-columns: 1fr 1fr;
-  gap: 12px;
-}
-
 .hint {
   font-size: 14px;
   color: var(--text-2);

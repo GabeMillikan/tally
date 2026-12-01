@@ -5,18 +5,18 @@ import { deleteEvent, eventsFor, logEvent, restoreEvent, trackers, type WithId }
 import {
   addUnits,
   bucketize,
-  effectiveLimit,
   formatAmount,
   fromDateInput,
   hourOfDay,
-  limitStatuses,
+  limitStatus,
   rollingAverage,
   roundAmount,
   startOf,
   sumSince,
+  windowMs,
   type Unit,
 } from "./stats";
-import { Icon, LimitMeter, TopBar, formatDate, formatTime, goBack, navigate, now, periodNoun, showToast, timeAgo } from "./ui";
+import { Icon, LimitMeter, TopBar, formatDate, formatTime, goBack, navigate, now, showToast, timeAgo, windowLabel } from "./ui";
 
 type Tab = "log" | "trends" | "history";
 
@@ -71,9 +71,9 @@ function LogTab({ tracker, events }: { tracker: WithId<Tracker>; events: UsageEv
 
   const nowMs = now.value;
   const today = sumSince(events, startOf("day", nowMs).getTime());
-  const statuses = limitStatuses(events, tracker.limits, nowMs);
-  const preview = valid ? limitStatuses(events, tracker.limits, nowMs, amount) : statuses;
-  const wouldCross = preview.filter((p, i) => p.state === "over" && statuses[i].state !== "over");
+  const status = limitStatus(events, tracker.limit, nowMs);
+  const preview = valid ? limitStatus(events, tracker.limit, nowMs, amount) : status;
+  const wouldCross = preview?.state === "over" && status?.state !== "over";
   const last = events[events.length - 1];
 
   function press(key: string) {
@@ -95,16 +95,16 @@ function LogTab({ tracker, events }: { tracker: WithId<Tracker>; events: UsageEv
   async function log() {
     if (!valid) return;
     const logged = roundAmount(amount);
-    const before = limitStatuses(events, tracker.limits, Date.now());
-    const after = limitStatuses(events, tracker.limits, Date.now(), logged);
-    const crossed = after.find((s, i) => s.state === "over" && before[i].state !== "over");
+    const before = limitStatus(events, tracker.limit, Date.now());
+    const after = limitStatus(events, tracker.limit, Date.now(), logged);
+    const crossed = after?.state === "over" && before?.state !== "over" ? after : null;
     const id = await logEvent(tracker.id, logged);
     setEntry("1");
     setFresh(true);
     const undo = { label: "Undo", run: () => void deleteEvent(id) };
     if (crossed) {
       navigator.vibrate?.([60, 80, 60]);
-      showToast(`Over your ${periodNoun(crossed.period)} limit: ${formatAmount(crossed.total)} of ${formatAmount(crossed.limit)}`, {
+      showToast(`Over your limit: ${formatAmount(crossed.total)} of ${formatAmount(crossed.limit)} in the ${windowLabel(tracker.limit!).toLowerCase()}`, {
         tone: "danger",
         action: undo,
         ms: 8000,
@@ -128,9 +128,7 @@ function LogTab({ tracker, events }: { tracker: WithId<Tracker>; events: UsageEv
           </span>
           <span class="muted small">{last ? `Last ${timeAgo(last.ts, nowMs)}` : "Nothing logged yet"}</span>
         </div>
-        {statuses.map((s) => (
-          <LimitMeter key={s.period} status={s} />
-        ))}
+        {status && <LimitMeter status={status} label={windowLabel(tracker.limit!)} />}
       </div>
 
       <div class="amount">
@@ -140,10 +138,10 @@ function LogTab({ tracker, events }: { tracker: WithId<Tracker>; events: UsageEv
         </output>
       </div>
 
-      {wouldCross.length > 0 && (
+      {wouldCross && (
         <div class="preview" role="status">
           <Icon name="alert" />
-          This would put you over your {wouldCross.map((s) => periodNoun(s.period)).join(" and ")} limit
+          This would put you over your limit
         </div>
       )}
 
@@ -155,7 +153,7 @@ function LogTab({ tracker, events }: { tracker: WithId<Tracker>; events: UsageEv
         ))}
       </div>
 
-      <button class={`btn primary block log-btn ${wouldCross.length ? "over" : ""}`} onClick={log} disabled={!valid}>
+      <button class={`btn primary block log-btn ${wouldCross ? "over" : ""}`} onClick={log} disabled={!valid}>
         Log {valid ? formatAmount(amount) : ""}
       </button>
     </main>
@@ -206,12 +204,12 @@ function TrendsTab({ tracker, events }: { tracker: WithId<Tracker>; events: Usag
       window,
       Math.max(0, startIndex),
     );
-    const limit = view === "month" ? undefined : tracker.limits[view];
+    const limit = chartLimit(tracker.limit, view);
     const points: ChartPoint[] = buckets.slice(window - 1).map((b, i) => ({
       ...bucketLabels(unit, b.start),
       total: roundAmount(b.total),
       avg: avg[i + window - 1],
-      limit: limit && addUnits(unit, b.start, 1).getTime() > limitSince(limit) ? effectiveLimit(limit, b.start) : null,
+      limit: limit && addUnits(unit, b.start, 1).getTime() > limitSince(limit) ? limit.value : null,
     }));
 
     // Compare the last `window` periods (including the current one) with the `window` before.
@@ -221,7 +219,7 @@ function TrendsTab({ tracker, events }: { tracker: WithId<Tracker>; events: Usag
     const previous = sum(recent.slice(0, window)) / window;
     const hasPrevious = recent[window].start.getTime() > dataStart;
     return { kind: "period" as const, points, current, previous: hasPrevious ? previous : null };
-  }, [view, events, nowMs, dataStart, tracker.limits]);
+  }, [view, events, nowMs, dataStart, tracker.limit]);
 
   return (
     <main class="content tab-content">
@@ -276,6 +274,18 @@ function TrendsTab({ tracker, events }: { tracker: WithId<Tracker>; events: Usag
       </div>
     </main>
   );
+}
+
+/**
+ * The limit to draw on a chart, when its window is exactly one of the chart's columns (24 hours on
+ * the daily chart, 7 days on the weekly one). Staying under a rolling limit keeps every column under
+ * it too, so the line is a fair comparison; other windows don't map onto columns, so draw nothing.
+ */
+function chartLimit(limit: Limit | undefined, view: View): Limit | undefined {
+  if (!limit) return undefined;
+  const days = windowMs(limit) / 86_400_000;
+  if ((view === "day" && days === 1) || (view === "week" && days === 7)) return limit;
+  return undefined;
 }
 
 /** When a limit took effect (so charts don't draw it over earlier history). */

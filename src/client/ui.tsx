@@ -2,6 +2,7 @@
 
 import { signal } from "@preact/signals";
 import type { ComponentChildren } from "preact";
+import type { Limit } from "./model";
 import type { LimitStatus } from "./stats";
 import { formatAmount } from "./stats";
 
@@ -92,21 +93,19 @@ export function TopBar(props: { title: string; back?: () => void; children?: Com
   );
 }
 
-const PERIOD_LABEL = { day: "Today", week: "This week" } as const;
-const PERIOD_NOUN = { day: "daily", week: "weekly" } as const;
-
-export function periodNoun(period: LimitStatus["period"]): string {
-  return PERIOD_NOUN[period];
+/** "Past 24 hours", "Past day", "Past 7 days". */
+export function windowLabel(limit: Limit): string {
+  return limit.window === 1 ? `Past ${limit.unit}` : `Past ${formatAmount(limit.window)} ${limit.unit}s`;
 }
 
-export function LimitMeter({ status, compact }: { status: LimitStatus; compact?: boolean }) {
-  const { total, limit, state, period } = status;
+export function LimitMeter({ status, label, compact }: { status: LimitStatus; label: string; compact?: boolean }) {
+  const { total, limit, state } = status;
   const fraction = limit > 0 ? Math.min(total / limit, 1) : total > 0 ? 1 : 0;
   return (
     <div class={`meter ${state}`}>
       <div class="labels">
         <span>
-          {PERIOD_LABEL[period]} <strong>{formatAmount(total)}</strong> / {formatAmount(limit)}
+          {label} <strong>{formatAmount(total)}</strong> / {formatAmount(limit)}
         </span>
         {state === "over" ? (
           <span class="status-flag">
@@ -124,7 +123,7 @@ export function LimitMeter({ status, compact }: { status: LimitStatus; compact?:
         aria-valuemin={0}
         aria-valuemax={limit}
         aria-valuenow={total}
-        aria-label={`${PERIOD_LABEL[period]}: ${formatAmount(total)} of ${formatAmount(limit)}`}
+        aria-label={`${label}: ${formatAmount(total)} of ${formatAmount(limit)}`}
       >
         <div class="fill" style={{ width: `${fraction * 100}%` }} />
       </div>

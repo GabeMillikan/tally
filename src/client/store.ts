@@ -78,7 +78,7 @@ export const pendingChanges = computed(() => {
 
 export async function createTracker(name: string): Promise<string> {
   const id = crypto.randomUUID();
-  await put([{ id, data: { type: "tracker", name, createdAt: Date.now(), limits: {} } }]);
+  await put([{ id, data: { type: "tracker", name, createdAt: Date.now() } }]);
   return id;
 }
 

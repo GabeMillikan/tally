@@ -1,16 +1,6 @@
 import { describe, expect, it } from "vitest";
-import type { Limit, UsageEvent } from "../src/client/model";
-import {
-  bucketize,
-  effectiveLimit,
-  hourOfDay,
-  limitStatuses,
-  nextTaperStep,
-  rollingAverage,
-  startOf,
-  taperEndDate,
-  toDateInput,
-} from "../src/client/stats";
+import type { UsageEvent } from "../src/client/model";
+import { bucketize, hourOfDay, limitStatus, rollingAverage, startOf, toDateInput } from "../src/client/stats";
 
 const at = (y: number, m: number, d: number, h = 12) => new Date(y, m - 1, d, h).getTime();
 const ev = (ts: number, amount = 1): UsageEvent => ({ type: "event", trackerId: "t", ts, amount });
@@ -54,41 +44,23 @@ describe("hourOfDay", () => {
   });
 });
 
-describe("tapering limits", () => {
-  const limit: Limit = { value: 10, taper: { step: 2, everyDays: 3, floor: 1, startDate: "2026-11-01" } };
-
-  it("steps down every N days to the floor", () => {
-    expect(effectiveLimit(limit, new Date(2026, 9, 30))).toBe(10); // before start
-    expect(effectiveLimit(limit, new Date(2026, 10, 1))).toBe(10);
-    expect(effectiveLimit(limit, new Date(2026, 10, 3))).toBe(10);
-    expect(effectiveLimit(limit, new Date(2026, 10, 4))).toBe(8);
-    expect(effectiveLimit(limit, new Date(2026, 10, 13))).toBe(2);
-    expect(effectiveLimit(limit, new Date(2026, 10, 16))).toBe(1);
-    expect(effectiveLimit(limit, new Date(2027, 0, 1))).toBe(1);
+describe("limitStatus", () => {
+  it("totals a rolling window ending now, not a calendar period", () => {
+    const now = at(2026, 12, 2, 9); // Wednesday morning
+    const events = [ev(at(2026, 11, 25, 8), 4), ev(at(2026, 12, 1, 10), 3), ev(at(2026, 12, 2, 7), 2)];
+    // Yesterday 10am is within the past 24 hours even though it was a different day.
+    expect(limitStatus(events, { value: 5, window: 24, unit: "hour" }, now)).toEqual({ total: 5, limit: 5, state: "at" });
+    expect(limitStatus(events, { value: 5, window: 1, unit: "day" }, now)).toEqual({ total: 5, limit: 5, state: "at" });
+    expect(limitStatus(events, { value: 5, window: 3, unit: "hour" }, now)!.total).toBe(2);
+    // Nov 25 8am is just over 7 days back; Monday-Sunday weeks would have excluded Dec 1 and 2 instead.
+    expect(limitStatus(events, { value: 4, window: 7, unit: "day" }, now)).toEqual({ total: 5, limit: 4, state: "over" });
   });
 
-  it("reports when it reaches the floor and the next step", () => {
-    expect(toDateInput(taperEndDate(limit)!)).toBe("2026-11-16");
-    expect(toDateInput(nextTaperStep(limit, at(2026, 11, 5))!)).toBe("2026-11-07");
-    expect(nextTaperStep(limit, at(2026, 11, 20))).toBeNull();
-  });
-
-  it("handles fixed limits", () => {
-    expect(effectiveLimit({ value: 5 }, new Date())).toBe(5);
-    expect(taperEndDate({ value: 5 })).toBeNull();
-  });
-});
-
-describe("limitStatuses", () => {
-  it("compares today's and this week's totals to limits, including a pending amount", () => {
-    const now = at(2026, 12, 2, 18); // Wednesday
-    const events = [ev(at(2026, 11, 30), 3), ev(at(2026, 12, 2, 9), 2)];
-    const statuses = limitStatuses(events, { day: { value: 3 }, week: { value: 5 } }, now);
-    expect(statuses).toEqual([
-      { period: "day", total: 2, limit: 3, state: "ok" },
-      { period: "week", total: 5, limit: 5, state: "at" },
-    ]);
-    expect(limitStatuses(events, { day: { value: 3 } }, now, 1.5)[0].state).toBe("over");
-    expect(limitStatuses([], { day: { value: 0 } }, now)[0].state).toBe("ok");
+  it("includes a pending amount, and is null without a limit", () => {
+    const now = at(2026, 12, 2, 18);
+    const events = [ev(at(2026, 12, 2, 9), 2)];
+    expect(limitStatus(events, { value: 3, window: 1, unit: "day" }, now, 1.5)!.state).toBe("over");
+    expect(limitStatus([], { value: 0, window: 1, unit: "day" }, now)!.state).toBe("ok");
+    expect(limitStatus(events, undefined, now)).toBeNull();
   });
 });
