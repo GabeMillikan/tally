@@ -1,10 +1,11 @@
 // Plaintext backups: export every tracker and entry to a JSON file, and merge a file back in.
 
 import { ID_PATTERN } from "../shared/api";
-import type { Limit, RecordData, Tracker, UsageEvent } from "./model";
+import type { Group, Limit, RecordData, Tracker, UsageEvent } from "./model";
 
 const FORMAT = "tally-backup";
-const VERSION = 1;
+/** 2 added groups. Version 1 files are still read; they just have none. */
+const VERSION = 2;
 const MAX_NAME_LENGTH = 200;
 
 type Exported<T extends RecordData> = Omit<T, "type"> & { id: string };
@@ -14,18 +15,25 @@ export interface Backup {
   version: number;
   exportedAt: string;
   trackers: Exported<Tracker>[];
+  groups: Exported<Group>[];
   entries: Exported<UsageEvent>[];
 }
 
+type WithId<T> = T & { id: string };
+
 /** Builds a backup. Entries whose tracker no longer exists are left out. */
-export function createBackup(trackers: (Tracker & { id: string })[], entries: (UsageEvent & { id: string })[], now = new Date()): Backup {
-  const trackerIds = new Set(trackers.map((t) => t.id));
+export function createBackup(
+  data: { trackers: WithId<Tracker>[]; groups: WithId<Group>[]; entries: WithId<UsageEvent>[] },
+  now = new Date(),
+): Backup {
+  const trackerIds = new Set(data.trackers.map((t) => t.id));
   return {
     format: FORMAT,
     version: VERSION,
     exportedAt: now.toISOString(),
-    trackers: trackers.map(({ type: _, ...rest }) => rest),
-    entries: entries.filter((e) => trackerIds.has(e.trackerId)).map(({ type: _, ...rest }) => rest),
+    trackers: data.trackers.map(({ type: _, ...rest }) => rest),
+    groups: data.groups.map(({ type: _, ...rest }) => rest),
+    entries: data.entries.filter((e) => trackerIds.has(e.trackerId)).map(({ type: _, ...rest }) => rest),
   };
 }
 
@@ -33,6 +41,7 @@ export class BackupError extends Error {}
 
 export interface ParsedBackup {
   trackers: { id: string; data: Tracker }[];
+  groups: { id: string; data: Group }[];
   entries: { id: string; data: UsageEvent }[];
 }
 
@@ -56,17 +65,24 @@ export function parseBackup(text: string): ParsedBackup {
     if (!tracker) throw new BackupError(`The backup is damaged (tracker ${i + 1} is invalid).`);
     return tracker;
   });
+  if (json.groups !== undefined && !Array.isArray(json.groups)) throw new BackupError("The backup is damaged (groups are invalid).");
+  const groups = (json.groups ?? []).map((value, i) => {
+    const group = toGroup(value);
+    if (!group) throw new BackupError(`The backup is damaged (group ${i + 1} is invalid).`);
+    return group;
+  });
   const trackerIds = new Set(trackers.map((t) => t.id));
   const entries = json.entries.map((value, i) => {
     const entry = toEntry(value);
     if (!entry) throw new BackupError(`The backup is damaged (entry ${i + 1} is invalid).`);
     return entry;
   });
-  if (new Set([...trackerIds, ...entries.map((e) => e.id)]).size !== trackers.length + entries.length) {
+  const allIds = [...trackerIds, ...groups.map((g) => g.id), ...entries.map((e) => e.id)];
+  if (new Set(allIds).size !== trackers.length + groups.length + entries.length) {
     throw new BackupError("The backup is damaged (duplicate IDs).");
   }
   // An entry without its tracker would never be shown.
-  return { trackers, entries: entries.filter((e) => trackerIds.has(e.data.trackerId)) };
+  return { trackers, groups, entries: entries.filter((e) => trackerIds.has(e.data.trackerId)) };
 }
 
 function toTracker(value: unknown): { id: string; data: Tracker } | null {
@@ -77,10 +93,27 @@ function toTracker(value: unknown): { id: string; data: Tracker } | null {
     if (!Number.isSafeInteger(value.order)) return null;
     data.order = value.order as number;
   }
+  // Kept even if the group isn't in the backup: it may already be in the account. If not, the
+  // tracker shows on the home screen.
+  if (value.groupId !== undefined) {
+    if (!isId(value.groupId)) return null;
+    data.groupId = value.groupId;
+  }
   if (value.limit !== undefined) {
     const limit = toLimit(value.limit);
     if (!limit) return null;
     data.limit = limit;
+  }
+  return { id: value.id, data };
+}
+
+function toGroup(value: unknown): { id: string; data: Group } | null {
+  if (!isObject(value) || !isId(value.id) || !isFiniteNumber(value.createdAt)) return null;
+  if (typeof value.name !== "string" || !value.name.trim() || value.name.length > MAX_NAME_LENGTH) return null;
+  const data: Group = { type: "group", name: value.name, createdAt: value.createdAt };
+  if (value.order !== undefined) {
+    if (!Number.isSafeInteger(value.order)) return null;
+    data.order = value.order as number;
   }
   return { id: value.id, data };
 }

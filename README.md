@@ -7,12 +7,14 @@ Runs entirely on the Cloudflare free tier: one Worker (API + static assets) and 
 ## Features
 
 - A list of trackers, which you can reorder on the home screen (drag the handles, or use the arrow keys). Each one has a log screen with a calculator-style numpad. The amount is a plain number (default 1) in whatever unit you like.
+- Groups, for keeping related trackers together (e.g. a "Gym" group with a tracker per muscle group). A group is one card on the home screen that opens to its trackers, and shows which was logged last and any that are over their limit. Make trackers inside a group, or move one in or out from its settings. Deleting a group keeps its trackers, which go back on the home screen.
+- The app always opens on the home screen, including when you come back to it from the background.
 - An optional rolling limit per tracker: at most N within the last X hours or days (e.g. "10 in any 24 hours"), counted back from right now rather than from midnight. A meter shows progress, the Log button warns you before you cross the limit, and you get an alert when you do.
 - Trends: daily, weekly and monthly totals with rolling averages, plus a time-of-day breakdown. The limit line is drawn when the limit's window matches the chart's columns (24 hours on the daily chart, 7 days on the weekly one).
 - History, with delete and undo.
 - Offline-first. Entries are saved on the device and sync when online.
 - No username, password or email. Creating an account suggests an **account key** (like `7KQ2-M9XD-AB0C-DEFG-HJ1K-MNPQ`) that you save in your password manager, and signing in is filling in that one field. If the password manager swaps in its own suggested password (Safari's "Use Strong Password"), that becomes the key instead; any key of 16+ characters is accepted. It can't be recovered or reset (see below).
-- Export and import in Settings, for manual backups. The export is a plain, unencrypted JSON file of every tracker and entry. Importing merges a backup into the account: its trackers and entries are added, ones that are already there are replaced with the backup's version, and nothing is deleted.
+- Export and import in Settings, for manual backups. The export is a plain, unencrypted JSON file of every tracker, group and entry. Importing merges a backup into the account: its trackers, groups and entries are added, ones that are already there are replaced with the backup's version, and nothing is deleted.
 
 ## Encryption model
 

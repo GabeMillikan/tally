@@ -15,9 +15,20 @@ export interface Tracker {
   type: "tracker";
   name: string;
   createdAt: number;
-  /** Position on the home screen. Trackers without one go last, oldest first. */
+  /** Position on the home screen, or within its group. Trackers without one go last, oldest first. */
   order?: number;
   limit?: Limit;
+  /** The group it's in. If that group doesn't exist (e.g. it was deleted), the tracker is on the home screen. */
+  groupId?: string;
+}
+
+/** A named set of trackers, shown on the home screen as one card that opens to its trackers. */
+export interface Group {
+  type: "group";
+  name: string;
+  createdAt: number;
+  /** Position on the home screen, shared with trackers that aren't in a group. */
+  order?: number;
 }
 
 export interface UsageEvent {
@@ -28,10 +39,14 @@ export interface UsageEvent {
   amount: number;
 }
 
-export type RecordData = Tracker | UsageEvent;
+export type RecordData = Tracker | Group | UsageEvent;
 
 export function isTracker(value: unknown): value is Tracker {
   return typeof value === "object" && value !== null && (value as Tracker).type === "tracker";
+}
+
+export function isGroup(value: unknown): value is Group {
+  return typeof value === "object" && value !== null && (value as Group).type === "group";
 }
 
 export function isUsageEvent(value: unknown): value is UsageEvent {

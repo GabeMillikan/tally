@@ -1,5 +1,6 @@
 import { useState } from "preact/hooks";
 import { MIN_SECRET_LENGTH, generateAccountKey, isStrongEnough } from "./crypto";
+import { GroupScreen, GroupSettings } from "./group";
 import { Home } from "./home";
 import { Settings } from "./settings";
 import { phase, signIn, signUp } from "./store";
@@ -31,6 +32,10 @@ function Router() {
   const [first, id, sub] = route.value;
   if (first === "settings") return <Settings />;
   if (first === "signin") return <SignInAgain />;
+  if (first === "g" && id) {
+    if (sub === "edit") return <GroupSettings key={id} id={id} />;
+    return <GroupScreen key={id} id={id} />;
+  }
   if (first === "t" && id) {
     if (sub === "edit") return <TrackerSettings key={id} id={id} />;
     return <TrackerScreen key={id} id={id} tab={sub === "trends" || sub === "history" ? sub : "log"} />;

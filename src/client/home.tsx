@@ -1,22 +1,24 @@
 import { useRef, useState } from "preact/hooks";
-import type { Tracker } from "./model";
-import { createTracker, eventsFor, pendingChanges, reorderTrackers, syncNow, syncState, trackers, type WithId } from "./store";
+import type { Group, Tracker } from "./model";
+import { createGroup, createTracker, eventsFor, homeItems, pendingChanges, reorder, syncNow, syncState, trackersIn, type WithId } from "./store";
 import { formatAmount, limitStatus, startOf, sumSince } from "./stats";
 import { Icon, LimitMeter, TopBar, navigate, now, timeAgo, windowLabel } from "./ui";
 
 export function Home() {
-  const list = trackers.value;
-  const [adding, setAdding] = useState(false);
+  const list = homeItems.value;
+  const [adding, setAdding] = useState<"tracker" | "group" | null>(null);
   const [reordering, setReordering] = useState(false);
 
-  if (reordering) return <Reorder list={list} onDone={() => setReordering(false)} />;
+  if (reordering) {
+    return <Reorder items={list} hint="Drag the handles to change the order on the home screen." onDone={() => setReordering(false)} />;
+  }
 
   return (
     <div class="screen">
       <TopBar title="Tally">
         <SyncIndicator />
         {list.length > 1 && (
-          <button class="icon-btn" onClick={() => setReordering(true)} aria-label="Reorder trackers">
+          <button class="icon-btn" onClick={() => setReordering(true)} aria-label="Reorder trackers and groups">
             <Icon name="reorder" />
           </button>
         )}
@@ -29,41 +31,99 @@ export function Home() {
         {list.length === 0 && !adding && (
           <div class="empty">
             <h2>What do you want to keep track of?</h2>
-            <p>Make a tracker for each thing, like cigarettes or drinks. Then log each time you use it.</p>
+            <p>Make a tracker for each thing, like cigarettes or drinks. Then log each time you use it. Groups keep related trackers together.</p>
           </div>
         )}
         <div class="tracker-list">
-          {list.map((tracker) => {
-            const events = eventsFor(tracker.id);
-            const today = sumSince(events, startOf("day", now.value).getTime());
-            const status = limitStatus(events, tracker.limit, now.value);
-            const last = events[events.length - 1];
-            return (
-              <button key={tracker.id} class="tracker-card" onClick={() => navigate(`/t/${tracker.id}`)}>
-                <div class="top">
-                  <span class="name">{tracker.name}</span>
-                  <span class="today" aria-label={`${formatAmount(today)} today`}>
-                    {formatAmount(today)}
-                  </span>
-                </div>
-                {status && <LimitMeter status={status} label={windowLabel(tracker.limit!)} compact />}
-                <span class="sub">{last ? `Last ${timeAgo(last.ts, now.value)}` : "Nothing logged yet"}</span>
-              </button>
-            );
-          })}
+          {list.map((item) => (item.type === "group" ? <GroupCard key={item.id} group={item} /> : <TrackerCard key={item.id} tracker={item} />))}
         </div>
-        {adding ? <NewTracker onDone={() => setAdding(false)} /> : (
-          <button class="btn block" onClick={() => setAdding(true)}>
-            <Icon name="plus" /> New tracker
-          </button>
+        {adding === "tracker" ? (
+          <NameForm
+            placeholder="e.g. Cigarettes"
+            submitLabel="Create tracker"
+            onCancel={() => setAdding(null)}
+            onSubmit={async (name) => {
+              const id = await createTracker(name);
+              setAdding(null);
+              navigate(`/t/${id}`);
+            }}
+          />
+        ) : adding === "group" ? (
+          <NameForm
+            placeholder="e.g. Gym"
+            submitLabel="Create group"
+            onCancel={() => setAdding(null)}
+            onSubmit={async (name) => {
+              const id = await createGroup(name);
+              setAdding(null);
+              navigate(`/g/${id}`);
+            }}
+          />
+        ) : (
+          <div class="row">
+            <button class="btn" style={{ flex: 1 }} onClick={() => setAdding("tracker")}>
+              <Icon name="plus" /> New tracker
+            </button>
+            <button class="btn" style={{ flex: 1 }} onClick={() => setAdding("group")}>
+              <Icon name="folder" /> New group
+            </button>
+          </div>
         )}
       </main>
     </div>
   );
 }
 
+export function TrackerCard({ tracker }: { tracker: WithId<Tracker> }) {
+  const events = eventsFor(tracker.id);
+  const today = sumSince(events, startOf("day", now.value).getTime());
+  const status = limitStatus(events, tracker.limit, now.value);
+  const last = events[events.length - 1];
+  return (
+    <button class="tracker-card" onClick={() => navigate(`/t/${tracker.id}`)}>
+      <div class="top">
+        <span class="name">{tracker.name}</span>
+        <span class="today" aria-label={`${formatAmount(today)} today`}>
+          {formatAmount(today)}
+        </span>
+      </div>
+      {status && <LimitMeter status={status} label={windowLabel(tracker.limit!)} compact />}
+      <span class="sub">{last ? `Last ${timeAgo(last.ts, now.value)}` : "Nothing logged yet"}</span>
+    </button>
+  );
+}
+
+/** A group on the home screen: how many trackers it has, which was logged last, and any that are over their limit. */
+function GroupCard({ group }: { group: WithId<Group> }) {
+  const list = trackersIn(group.id);
+  let last: { name: string; ts: number } | null = null;
+  const over: string[] = [];
+  for (const tracker of list) {
+    const events = eventsFor(tracker.id);
+    const latest = events[events.length - 1];
+    if (latest && (!last || latest.ts > last.ts)) last = { name: tracker.name, ts: latest.ts };
+    if (limitStatus(events, tracker.limit, now.value)?.state === "over") over.push(tracker.name);
+  }
+  const count = `${list.length} tracker${list.length === 1 ? "" : "s"}`;
+  return (
+    <button class="tracker-card group-card" onClick={() => navigate(`/g/${group.id}`)}>
+      <div class="top">
+        <Icon name="folder" />
+        <span class="name">{group.name}</span>
+        <Icon name="chevron" />
+      </div>
+      {over.length > 0 && (
+        <span class="sub over">
+          <Icon name="alert" /> Over the limit: {over.join(", ")}
+        </span>
+      )}
+      <span class="sub">{last ? `${count} · ${last.name} ${timeAgo(last.ts, now.value)}` : count}</span>
+    </button>
+  );
+}
+
 /** Drag cards by their handle (or focus a handle and use the arrow keys) to change the order. */
-function Reorder({ list, onDone }: { list: WithId<Tracker>[]; onDone: () => void }) {
+export function Reorder({ items: list, hint, onDone }: { items: (WithId<Tracker> | WithId<Group>)[]; hint: string; onDone: () => void }) {
   const [order, setOrder] = useState(() => list.map((t) => t.id));
   const [dragging, setDragging] = useState<string | null>(null);
   const rows = useRef(new Map<string, HTMLElement>());
@@ -73,11 +133,11 @@ function Reorder({ list, onDone }: { list: WithId<Tracker>[]; onDone: () => void
   orderRef.current = order;
 
   const byId = new Map(list.map((t) => [t.id, t]));
-  // Trackers created or deleted (e.g. by a sync) while reordering.
+  // Items created or deleted (e.g. by a sync) while reordering.
   const ids = [...order.filter((id) => byId.has(id)), ...list.filter((t) => !order.includes(t.id)).map((t) => t.id)];
 
   function finish() {
-    void reorderTrackers(ids);
+    void reorder(ids);
     onDone();
   }
 
@@ -156,7 +216,7 @@ function Reorder({ list, onDone }: { list: WithId<Tracker>[]; onDone: () => void
         </button>
       </TopBar>
       <main class="content">
-        <p class="hint">Drag the handles to change the order on the home screen.</p>
+        <p class="hint">{hint}</p>
         <div class="tracker-list">
           {ids.map((id, i) => (
             <div
@@ -167,6 +227,7 @@ function Reorder({ list, onDone }: { list: WithId<Tracker>[]; onDone: () => void
                 else rows.current.delete(id);
               }}
             >
+              {byId.get(id)!.type === "group" && <Icon name="folder" />}
               <span class="name">{byId.get(id)!.name}</span>
               <button
                 class="icon-btn drag-handle"
@@ -192,7 +253,8 @@ function Reorder({ list, onDone }: { list: WithId<Tracker>[]; onDone: () => void
   );
 }
 
-function NewTracker({ onDone }: { onDone: () => void }) {
+/** Asks for a name, for a new tracker or group. */
+export function NameForm(props: { placeholder: string; submitLabel: string; onSubmit: (name: string) => Promise<void>; onCancel: () => void }) {
   const [name, setName] = useState("");
   return (
     <form
@@ -200,10 +262,7 @@ function NewTracker({ onDone }: { onDone: () => void }) {
       onSubmit={async (e) => {
         e.preventDefault();
         const trimmed = name.trim();
-        if (!trimmed) return;
-        const id = await createTracker(trimmed);
-        onDone();
-        navigate(`/t/${id}`);
+        if (trimmed) await props.onSubmit(trimmed);
       }}
     >
       <label class="field">
@@ -212,18 +271,18 @@ function NewTracker({ onDone }: { onDone: () => void }) {
           class="input"
           value={name}
           onInput={(e) => setName(e.currentTarget.value)}
-          placeholder="e.g. Cigarettes"
+          placeholder={props.placeholder}
           maxLength={60}
           autoFocus
           enterKeyHint="done"
         />
       </label>
       <div class="row">
-        <button type="button" class="btn" onClick={onDone}>
+        <button type="button" class="btn" onClick={props.onCancel}>
           Cancel
         </button>
         <button type="submit" class="btn primary" style={{ flex: 1 }} disabled={!name.trim()}>
-          Create tracker
+          {props.submitLabel}
         </button>
       </div>
     </form>

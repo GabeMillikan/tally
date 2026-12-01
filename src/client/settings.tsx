@@ -2,7 +2,7 @@ import { useRef, useState } from "preact/hooks";
 import { BackupError, parseBackup, type ParsedBackup } from "./backup";
 import { toDateInput } from "./stats";
 import { deleteAccount, exportBackup, importBackup, pendingChanges, signOut, syncNow, syncState } from "./store";
-import { TopBar, goBack, navigate, showToast } from "./ui";
+import { TopBar, goBack, keepScreenOnNextReturn, navigate, showToast } from "./ui";
 
 export function Settings() {
   return (
@@ -101,7 +101,7 @@ function BackupSection() {
       <h2 class="section-title">Backup</h2>
       <div class="card stack">
         <p class="muted small">
-          Export saves all your trackers and entries to a file. The file isn't encrypted, so keep it somewhere private.
+          Export saves all your trackers, groups and entries to a file. The file isn't encrypted, so keep it somewhere private.
         </p>
         {pendingImport ? (
           <>
@@ -123,7 +123,14 @@ function BackupSection() {
             <button class="btn" style={{ flex: 1 }} onClick={() => void exportFile()}>
               Export
             </button>
-            <button class="btn" style={{ flex: 1 }} onClick={() => fileInput.current?.click()}>
+            <button
+              class="btn"
+              style={{ flex: 1 }}
+              onClick={() => {
+                keepScreenOnNextReturn();
+                fileInput.current?.click();
+              }}
+            >
               Import
             </button>
           </div>
@@ -145,8 +152,10 @@ function BackupSection() {
 
 function describe(backup: ParsedBackup): string {
   const t = backup.trackers.length;
+  const g = backup.groups.length;
   const e = backup.entries.length;
-  return `${t} tracker${t === 1 ? "" : "s"} and ${e} entr${e === 1 ? "y" : "ies"}`;
+  const groups = g ? `, ${g} group${g === 1 ? "" : "s"}` : "";
+  return `${t} tracker${t === 1 ? "" : "s"}${groups} and ${e} entr${e === 1 ? "y" : "ies"}`;
 }
 
 /** Saves the backup: the share sheet on phones (so it can go to Files, Drive…), a download elsewhere. */
@@ -155,6 +164,7 @@ async function exportFile(): Promise<void> {
   const file = new File([JSON.stringify(exportBackup(), null, 2)], name, { type: "application/json" });
   if (matchMedia("(pointer: coarse)").matches && navigator.canShare?.({ files: [file] })) {
     try {
+      keepScreenOnNextReturn();
       await navigator.share({ files: [file] });
       return;
     } catch (err) {

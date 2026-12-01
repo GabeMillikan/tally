@@ -1,8 +1,8 @@
 import { useState } from "preact/hooks";
 import type { Limit, WindowUnit } from "./model";
-import { deleteTracker, eventsFor, trackers, updateTracker } from "./store";
+import { deleteTracker, eventsFor, groups, moveTracker, trackers, updateTracker } from "./store";
 import { formatAmount, toDateInput } from "./stats";
-import { TopBar, goBack, navigate, showToast } from "./ui";
+import { TopBar, goBack, goBackTwice, showToast } from "./ui";
 
 /** Form state for the limit; numbers are kept as strings while editing. */
 interface LimitForm {
@@ -36,6 +36,9 @@ function fromForm(form: LimitForm): Limit | null | string {
 export function TrackerSettings({ id }: { id: string }) {
   const tracker = trackers.value.find((t) => t.id === id);
   const [name, setName] = useState(tracker?.name ?? "");
+  const groupList = groups.value;
+  // "" is no group. A group that no longer exists counts as none, as on the home screen.
+  const [groupId, setGroupId] = useState(() => (groupList.some((g) => g.id === tracker?.groupId) ? tracker!.groupId! : ""));
   const [form, setForm] = useState(() => toForm(tracker?.limit));
   const [error, setError] = useState<string | null>(null);
   const [confirmDelete, setConfirmDelete] = useState(false);
@@ -54,6 +57,7 @@ export function TrackerSettings({ id }: { id: string }) {
     const limit = fromForm(form);
     if (typeof limit === "string") return setError(limit);
     await updateTracker(id, { name: name.trim(), limit: limit ?? undefined });
+    await moveTracker(id, groupId || undefined);
     showToast("Saved");
     goBack(`/t/${id}`);
   }
@@ -62,7 +66,7 @@ export function TrackerSettings({ id }: { id: string }) {
     if (!confirmDelete) return setConfirmDelete(true);
     await deleteTracker(id);
     showToast(`Deleted ${tracker!.name}`);
-    navigate("/", true);
+    goBackTwice();
   }
 
   const count = eventsFor(id).length;
@@ -75,6 +79,20 @@ export function TrackerSettings({ id }: { id: string }) {
           Name
           <input class="input" value={name} onInput={(e) => setName(e.currentTarget.value)} maxLength={60} />
         </label>
+
+        {groupList.length > 0 && (
+          <label class="field">
+            Group
+            <select class="input" value={groupId} onChange={(e) => setGroupId(e.currentTarget.value)}>
+              <option value="">None (on the home screen)</option>
+              {groupList.map((g) => (
+                <option key={g.id} value={g.id}>
+                  {g.name}
+                </option>
+              ))}
+            </select>
+          </label>
+        )}
 
         <LimitEditor form={form} onChange={setForm} />
 

@@ -12,13 +12,45 @@ function parseHash(): string[] {
   return location.hash.replace(/^#\/?/, "").split("/").filter(Boolean).map(decodeURIComponent);
 }
 
+/** Drops the screen from the URL, leaving the home screen. */
+function resetToHome(): void {
+  if (location.hash) history.replaceState(null, "", location.pathname + location.search);
+}
+
+// Opening the app always lands on the home screen: on launch, and when it comes back from the background.
+resetToHome();
+
 export const route = signal(parseHash());
 addEventListener("hashchange", () => (route.value = parseHash()));
+
+// Some pickers hide the page and some don't, so the exemption also runs out on its own.
+let keepScreenUntil = 0;
+
+/** Call before opening a file picker or share sheet, so coming back from it stays on the current screen. */
+export function keepScreenOnNextReturn(): void {
+  keepScreenUntil = Date.now() + 5 * 60_000;
+}
+
+document.addEventListener("visibilitychange", () => {
+  if (document.visibilityState !== "visible") return;
+  if (Date.now() < keepScreenUntil) {
+    keepScreenUntil = 0;
+    return;
+  }
+  resetToHome();
+  route.value = parseHash();
+});
 
 export function navigate(path: string, replace = false): void {
   if (replace) history.replaceState(history.state, "", `#${path}`);
   else history.pushState({ inApp: true }, "", `#${path}`);
   route.value = parseHash();
+}
+
+/** Leaves this screen and the one it was opened from, e.g. a settings screen after deleting what it was for. */
+export function goBackTwice(fallback = "/"): void {
+  if (history.state?.inApp && history.length > 2) history.go(-2);
+  else navigate(fallback, true);
 }
 
 /** Goes back if this history entry was pushed by the app, otherwise replaces it with `fallback`. */
@@ -164,6 +196,8 @@ const ICONS: Record<string, string> = {
   shield: "M12 3l8 3v6c0 5-3.5 8-8 9-4.5-1-8-4-8-9V6z M9 12l2 2 4-4",
   edit: "M4 20h4L19 9l-4-4L4 16z M14 6l4 4",
   reorder: "M7 4v16 M3 8l4-4 4 4 M17 20V4 M13 16l4 4 4-4",
+  folder: "M3 7a2 2 0 012-2h4l2 2h8a2 2 0 012 2v8a2 2 0 01-2 2H5a2 2 0 01-2-2z",
+  chevron: "M9 5l7 7-7 7",
   grip: "M9 6h.01 M15 6h.01 M9 12h.01 M15 12h.01 M9 18h.01 M15 18h.01",
 };
 

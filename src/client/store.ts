@@ -9,7 +9,7 @@ import { openDB, type IDBPDatabase } from "idb";
 import { MAX_CHANGES_PER_SYNC, type AuthResponse, type SyncResponse } from "../shared/api";
 import { createBackup, type Backup, type ParsedBackup } from "./backup";
 import { decryptRecord, deriveAccountKeys, encryptRecord, generateDataKey, unwrapDataKey, wrapDataKey } from "./crypto";
-import { isTracker, isUsageEvent, type RecordData, type Tracker, type UsageEvent } from "./model";
+import { isGroup, isTracker, isUsageEvent, type Group, type RecordData, type Tracker, type UsageEvent } from "./model";
 
 export type WithId<T> = T & { id: string };
 
@@ -39,24 +39,52 @@ let cursor = 0;
 // ---------------------------------------------------------------------------------------------
 // Derived views
 
+/** Something shown as a card on the home screen. */
+export type HomeItem = WithId<Tracker> | WithId<Group>;
+
+/** Items with an order go first, in order; the rest go after them, oldest first. */
+const byOrder = (a: { order?: number; createdAt: number }, b: { order?: number; createdAt: number }) =>
+  (a.order ?? Infinity) - (b.order ?? Infinity) || a.createdAt - b.createdAt;
+
 const index = computed(() => {
   void revision.value;
   const trackers: WithId<Tracker>[] = [];
+  const groups: WithId<Group>[] = [];
   const events = new Map<string, WithId<UsageEvent>[]>();
   for (const { id, data } of records.values()) {
     if (isTracker(data)) trackers.push({ ...data, id });
+    else if (isGroup(data)) groups.push({ ...data, id });
     else if (isUsageEvent(data)) {
       let list = events.get(data.trackerId);
       if (!list) events.set(data.trackerId, (list = []));
       list.push({ ...data, id });
     }
   }
-  trackers.sort((a, b) => (a.order ?? Infinity) - (b.order ?? Infinity) || a.createdAt - b.createdAt);
+  trackers.sort(byOrder);
+  groups.sort(byOrder);
   for (const list of events.values()) list.sort((a, b) => a.ts - b.ts);
-  return { trackers, events };
+
+  // A tracker whose group is gone (deleted on another device, say) goes back on the home screen.
+  const inGroup = new Map<string, WithId<Tracker>[]>(groups.map((g) => [g.id, []]));
+  const home: HomeItem[] = [...groups];
+  for (const tracker of trackers) {
+    const list = tracker.groupId ? inGroup.get(tracker.groupId) : undefined;
+    if (list) list.push(tracker);
+    else home.push(tracker);
+  }
+  home.sort(byOrder);
+  return { trackers, groups, inGroup, home, events };
 });
 
 export const trackers = computed(() => index.value.trackers);
+export const groups = computed(() => index.value.groups);
+/** The home screen: groups and the trackers that aren't in one, in order. */
+export const homeItems = computed(() => index.value.home);
+
+const NO_TRACKERS: WithId<Tracker>[] = [];
+export function trackersIn(groupId: string): WithId<Tracker>[] {
+  return index.value.inGroup.get(groupId) ?? NO_TRACKERS;
+}
 
 const NO_EVENTS: WithId<UsageEvent>[] = [];
 export function eventsFor(trackerId: string): WithId<UsageEvent>[] {
@@ -73,9 +101,11 @@ export const pendingChanges = computed(() => {
 // ---------------------------------------------------------------------------------------------
 // Mutations
 
-export async function createTracker(name: string): Promise<string> {
+export async function createTracker(name: string, groupId?: string): Promise<string> {
   const id = crypto.randomUUID();
-  await put([{ id, data: { type: "tracker", name, createdAt: Date.now() } }]);
+  const data: Tracker = { type: "tracker", name, createdAt: Date.now() };
+  if (groupId) data.groupId = groupId;
+  await put([{ id, data }]);
   return id;
 }
 
@@ -85,14 +115,59 @@ export async function updateTracker(id: string, patch: Partial<Omit<Tracker, "ty
   await put([{ id, data: { ...current, ...patch } }]);
 }
 
-/** Saves the home screen order. `ids` is every tracker, in the new order. */
-export async function reorderTrackers(ids: string[]): Promise<void> {
-  const changes: { id: string; data: Tracker }[] = [];
+/** Moves a tracker into a group (or out of one, with no `groupId`), at the end of its new list. */
+export async function moveTracker(id: string, groupId: string | undefined): Promise<void> {
+  const current = records.get(id)?.data;
+  if (!isTracker(current) || current.groupId === groupId) return;
+  const { groupId: _, ...rest } = current;
+  await put(appendTo(groupId ? trackersIn(groupId) : homeItems.value, [{ id, data: groupId ? { ...rest, groupId } : rest }]));
+}
+
+/**
+ * Changes that put `moving` at the end of `list` (a home screen or group, in display order). The
+ * list is numbered as it's shown, since items that were never reordered would otherwise sort by age.
+ */
+function appendTo(list: HomeItem[], moving: { id: string; data: Tracker }[]): { id: string; data: Tracker | Group }[] {
+  const movingIds = new Set(moving.map((m) => m.id));
+  const changes: { id: string; data: Tracker | Group }[] = [];
+  let order = 0;
+  for (const { id } of list) {
+    const data = records.get(id)?.data;
+    if (movingIds.has(id) || !(isTracker(data) || isGroup(data))) continue;
+    if (data.order !== order) changes.push({ id, data: { ...data, order } });
+    order++;
+  }
+  for (const { id, data } of moving) changes.push({ id, data: { ...data, order: order++ } });
+  return changes;
+}
+
+/** Saves an order: of the home screen (trackers and groups), or of a group's trackers. `ids` is every item, in the new order. */
+export async function reorder(ids: string[]): Promise<void> {
+  const changes: { id: string; data: Tracker | Group }[] = [];
   ids.forEach((id, order) => {
     const current = records.get(id)?.data;
-    if (isTracker(current) && current.order !== order) changes.push({ id, data: { ...current, order } });
+    if ((isTracker(current) || isGroup(current)) && current.order !== order) changes.push({ id, data: { ...current, order } });
   });
   if (changes.length) await put(changes);
+}
+
+export async function createGroup(name: string): Promise<string> {
+  const id = crypto.randomUUID();
+  await put([{ id, data: { type: "group", name, createdAt: Date.now() } }]);
+  return id;
+}
+
+export async function renameGroup(id: string, name: string): Promise<void> {
+  const current = records.get(id)?.data;
+  if (!isGroup(current)) return;
+  await put([{ id, data: { ...current, name } }]);
+}
+
+/** Deletes a group. Its trackers and their entries are kept, and go to the end of the home screen. */
+export async function deleteGroup(id: string): Promise<void> {
+  const moving = trackersIn(id).map(({ id: trackerId, groupId: _, ...data }) => ({ id: trackerId, data }));
+  const home = homeItems.value.filter((item) => item.id !== id);
+  await put([{ id, data: null }, ...appendTo(home, moving)]);
 }
 
 export async function deleteTracker(id: string): Promise<void> {
@@ -132,17 +207,17 @@ async function put(changes: { id: string; data: RecordData | null }[]): Promise<
 // Backups
 
 export function exportBackup(): Backup {
-  const { trackers, events } = index.value;
+  const { trackers, groups, events } = index.value;
   const entries = [...events.values()].flat().sort((a, b) => a.ts - b.ts);
-  return createBackup(trackers, entries);
+  return createBackup({ trackers, groups, entries });
 }
 
 /**
- * Merges a backup into the account: its trackers and entries are added, and any that are already
- * here are replaced with the backup's version. Nothing else is deleted.
+ * Merges a backup into the account: its trackers, groups and entries are added, and any that are
+ * already here are replaced with the backup's version. Nothing else is deleted.
  */
 export async function importBackup(backup: ParsedBackup): Promise<void> {
-  await put([...backup.trackers, ...backup.entries]);
+  await put([...backup.groups, ...backup.trackers, ...backup.entries]);
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -323,7 +398,7 @@ async function syncOnce(): Promise<void> {
           console.warn("Skipping record that failed to decrypt", change.id);
           continue;
         }
-        if (!isTracker(data) && !isUsageEvent(data)) continue;
+        if (!isTracker(data) && !isGroup(data) && !isUsageEvent(data)) continue;
         const record: LocalRecord = { id: change.id, data, dirty: false, rev: local?.rev ?? 0 };
         records.set(change.id, record);
         toPut.push(record);
