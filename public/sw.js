@@ -8,7 +8,7 @@ self.addEventListener("install", (event) => {
     (async () => {
       const cache = await caches.open(CACHE);
       await cache.addAll(SHELL);
-      await cacheAssetsOf(cache, await (await cache.match("/")).text());
+      await cacheAssetsOf(cache, await (await cache.match("/", { ignoreVary: true })).text());
       await self.skipWaiting();
     })(),
   );
@@ -26,9 +26,9 @@ self.addEventListener("fetch", (event) => {
     event.respondWith(networkFirstShell());
   } else if (url.pathname.startsWith("/assets/")) {
     // Hashed filenames never change, so cache-first is safe.
-    event.respondWith(caches.match(request).then((hit) => hit || fetchAndCache(request)));
+    event.respondWith(caches.match(request, { ignoreVary: true }).then((hit) => hit || fetchAndCache(request)));
   } else {
-    event.respondWith(caches.match(request).then((hit) => hit || fetchAndCache(request)).catch(() => fetch(request)));
+    event.respondWith(caches.match(request, { ignoreVary: true }).then((hit) => hit || fetchAndCache(request)).catch(() => fetch(request)));
   }
 });
 
@@ -47,13 +47,13 @@ async function networkFirstShell() {
     }
     return response;
   } catch {
-    return (await cache.match("/")) || Response.error();
+    return (await cache.match("/", { ignoreVary: true })) || Response.error();
   }
 }
 
 async function cacheAssetsOf(cache, html, prune = false) {
   const assets = new Set([...html.matchAll(/\/assets\/[^"'\s>]+/g)].map((m) => m[0]));
-  await Promise.all([...assets].map(async (path) => (await cache.match(path)) || cache.add(path)));
+  await Promise.all([...assets].map(async (path) => (await cache.match(path, { ignoreVary: true })) || cache.add(path)));
   if (prune) {
     for (const request of await cache.keys()) {
       const path = new URL(request.url).pathname;
