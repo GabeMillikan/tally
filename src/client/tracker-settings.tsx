@@ -1,8 +1,8 @@
 import { useState } from "preact/hooks";
 import type { Limit, WindowUnit } from "./model";
 import { deleteTracker, eventsFor, groups, moveTracker, trackers, updateTracker } from "./store";
-import { formatAmount, toDateInput } from "./stats";
-import { TopBar, goBack, goBackTwice, showToast } from "./ui";
+import { formatAmount, parseNumber, toDateInput } from "./stats";
+import { TopBar, goBack, goBackTwice, showToast, useLastSeen } from "./ui";
 
 /** Form state for the limit; numbers are kept as strings while editing. */
 interface LimitForm {
@@ -26,15 +26,15 @@ function toForm(limit: Limit | undefined): LimitForm {
 /** Returns the limit, null if disabled, or an error message. */
 function fromForm(form: LimitForm): Limit | null | string {
   if (!form.enabled) return null;
-  const value = Number(form.value);
+  const value = parseNumber(form.value);
   const window = Number(form.window);
-  if (form.value.trim() === "" || !(value >= 0)) return "Enter a maximum of 0 or more.";
+  if (!Number.isFinite(value) || value < 0) return "Enter a maximum of 0 or more.";
   if (!Number.isInteger(window) || window < 1) return `Enter a whole number of ${form.unit}s, 1 or more.`;
   return { value, window, unit: form.unit, since: form.since ?? toDateInput(new Date()) };
 }
 
 export function TrackerSettings({ id }: { id: string }) {
-  const tracker = trackers.value.find((t) => t.id === id);
+  const tracker = useLastSeen(trackers.value.find((t) => t.id === id));
   const [name, setName] = useState(tracker?.name ?? "");
   const groupList = groups.value;
   // "" is no group. A group that no longer exists counts as none, as on the home screen.

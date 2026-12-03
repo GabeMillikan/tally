@@ -1,5 +1,5 @@
-// SVG column chart: totals as bars, an optional rolling-average line, and an optional (possibly
-// stepped, for tapering limits) limit line. Tap or arrow-key a column to read its values.
+// SVG column chart: totals as bars, an optional rolling-average line, and an optional limit line
+// (only over the columns where the limit applied). Tap or arrow-key a column to read its values.
 
 import { useEffect, useLayoutEffect, useRef, useState } from "preact/hooks";
 import { formatAmount } from "./stats";
@@ -190,5 +190,5 @@ function niceTicks(max: number): number[] {
 
 function formatTick(value: number): string {
   if (value >= 10_000) return `${Math.round(value / 1000)}K`;
-  return formatAmount(value);
+  return value.toLocaleString(undefined, { maximumFractionDigits: 3 }); // "0.5", not formatAmount's "0.500".
 }

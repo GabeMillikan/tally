@@ -6,25 +6,39 @@ export type Unit = "hour" | "day" | "week" | "month";
 
 const DAY_MS = 86_400_000;
 
+// Days, weeks and months are built from their date parts, so each starts at that day's first moment:
+// midnight, or 1am where a DST change skips midnight (which setHours(0) would carry over to other days).
+
 export function startOf(unit: Unit, ts: number): Date {
   const d = new Date(ts);
   if (unit === "hour") {
     d.setMinutes(0, 0, 0);
     return d;
   }
-  d.setHours(0, 0, 0, 0);
-  if (unit === "week") d.setDate(d.getDate() - ((d.getDay() + 6) % 7)); // Weeks start on Monday.
-  if (unit === "month") d.setDate(1);
-  return d;
+  const day = unit === "week" ? d.getDate() - ((d.getDay() + 6) % 7) : unit === "month" ? 1 : d.getDate(); // Weeks start on Monday.
+  return new Date(d.getFullYear(), d.getMonth(), day);
 }
 
+/** Adds `n` units to the start of a unit (as from startOf). */
 export function addUnits(unit: Unit, date: Date, n: number): Date {
-  const d = new Date(date);
-  if (unit === "hour") d.setHours(d.getHours() + n);
-  if (unit === "day") d.setDate(d.getDate() + n);
-  if (unit === "week") d.setDate(d.getDate() + 7 * n);
-  if (unit === "month") d.setMonth(d.getMonth() + n);
-  return d;
+  if (unit === "hour") {
+    const d = new Date(date);
+    d.setHours(d.getHours() + n);
+    return d;
+  }
+  const days = unit === "day" ? n : unit === "week" ? 7 * n : 0;
+  return new Date(date.getFullYear(), date.getMonth() + (unit === "month" ? n : 0), date.getDate() + days);
+}
+
+/** Calendar days from one date's day to another's (0 for the same day), whatever DST does in between. */
+export function daysBetween(from: number, to: number): number {
+  return Math.round((startOf("day", to).getTime() - startOf("day", from).getTime()) / DAY_MS);
+}
+
+/** A number as typed, with a decimal point or comma. NaN if it isn't one. */
+export function parseNumber(text: string): number {
+  const trimmed = text.trim();
+  return trimmed === "" ? NaN : Number(trimmed.replace(",", "."));
 }
 
 export function toDateInput(date: Date): string {
@@ -139,7 +153,7 @@ export function roundAmount(value: number): number {
 
 /** Whole numbers show as integers; anything fractional always shows exactly 3 decimals (e.g. 0.250 for 250 mg). */
 export function formatAmount(value: number): string {
-  const rounded = Math.round(value * 1000) / 1000;
+  const rounded = Math.round(value * 1000) / 1000 || 0; // Not "-0" from float noise below zero.
   const digits = Number.isInteger(rounded) ? 0 : 3;
   return rounded.toLocaleString(undefined, { minimumFractionDigits: digits, maximumFractionDigits: digits });
 }

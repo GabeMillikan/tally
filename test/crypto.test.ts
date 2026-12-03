@@ -41,13 +41,13 @@ describe("crypto", () => {
     expect(normalizeAccountKey("")).toBeNull();
   });
 
-  it("accepts generated keys and other secrets of at least 16 characters", () => {
+  it("accepts generated keys and other secrets of at least 15 characters", () => {
     expect(isStrongEnough(generateAccountKey())).toBe(true);
     expect(isStrongEnough("7kq2 m9xd ab0c defg hj1k mnpq")).toBe(true);
     expect(isStrongEnough("abcDef-ghiJk3-mnopQr")).toBe(true); // Safari's suggested-password format.
-    expect(isStrongEnough("x".repeat(16))).toBe(true);
-    expect(isStrongEnough("x".repeat(15))).toBe(false);
-    expect(isStrongEnough(`  ${"x".repeat(15)}  `)).toBe(false);
+    expect(isStrongEnough("x".repeat(15))).toBe(true); // Chrome's suggested-password length.
+    expect(isStrongEnough("x".repeat(14))).toBe(false);
+    expect(isStrongEnough(`  ${"x".repeat(14)}  `)).toBe(false);
   });
 
   it("derives keys from secrets in other formats, ignoring surrounding spaces", async () => {

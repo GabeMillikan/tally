@@ -132,7 +132,8 @@ function toLimit(value: unknown): Limit | null {
 
 function toEntry(value: unknown): { id: string; data: UsageEvent } | null {
   if (!isObject(value) || !isId(value.id) || !isId(value.trackerId)) return null;
-  if (!isFiniteNumber(value.ts) || !isFiniteNumber(value.amount)) return null;
+  if (!isFiniteNumber(value.ts) || Number.isNaN(new Date(value.ts).getTime())) return null;
+  if (!isFiniteNumber(value.amount) || value.amount <= 0) return null;
   return { id: value.id, data: { type: "event", trackerId: value.trackerId, ts: value.ts, amount: value.amount } };
 }
 

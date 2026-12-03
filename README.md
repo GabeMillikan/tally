@@ -13,12 +13,12 @@ Runs entirely on the Cloudflare free tier: one Worker (API + static assets) and 
 - Trends: daily, weekly and monthly totals with rolling averages, plus a time-of-day breakdown. The limit line is drawn when the limit's window matches the chart's columns (24 hours on the daily chart, 7 days on the weekly one).
 - History, with delete and undo.
 - Offline-first. Entries are saved on the device and sync when online.
-- No username, password or email. Creating an account suggests an **account key** (like `7KQ2-M9XD-AB0C-DEFG-HJ1K-MNPQ`) that you save in your password manager, and signing in is filling in that one field. If the password manager swaps in its own suggested password (Safari's "Use Strong Password"), that becomes the key instead; any key of 16+ characters is accepted. It can't be recovered or reset (see below).
+- No username, password or email. Creating an account suggests an **account key** (like `7KQ2-M9XD-AB0C-DEFG-HJ1K-MNPQ`) that you save in your password manager, and signing in is filling in that one field. If the password manager swaps in its own suggested password (Safari's "Use Strong Password"), that becomes the key instead; any key of 15+ characters is accepted. It can't be recovered or reset (see below).
 - Export and import in Settings, for manual backups. The export is a plain, unencrypted JSON file of every tracker, group and entry. Importing merges a backup into the account: its trackers, groups and entries are added, ones that are already there are replaced with the backup's version, and nothing is deleted.
 
 ## Encryption model
 
-- Each account has a random AES-256-GCM **data key**, generated at sign-up. Every record (tracker or entry) is encrypted with it before upload, with the record ID bound in as authenticated data. The server can't tell trackers from entries.
+- Each account has a random AES-256-GCM **data key**, generated at sign-up. Every record (tracker or entry) is encrypted with it before upload, with the record ID bound in as authenticated data. Records aren't labeled as trackers or entries, though their sizes and how they change can hint at which is which.
 - The suggested **account key** is 120 random bits (24 Crockford base32 characters), generated on the device. Any other key, like a password manager's, is first stretched with PBKDF2-SHA256 (600k iterations) in case it's weaker than it looks. The key is never sent anywhere; HKDF splits it into two independent keys:
   - an **auth key**, sent to the server at sign-in. The server stores only its SHA-256 hash and looks the account up by it, so it can recognize you without being able to derive anything else;
   - a **wrapping key**, which encrypts the data key before it's stored on the server.

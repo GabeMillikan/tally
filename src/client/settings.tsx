@@ -17,9 +17,12 @@ export function Settings() {
           <div class="card stack small muted">
             <p>
               Everything you log is encrypted on your device with your account key before it's uploaded. The server stores only scrambled
-              data. It can't read your tracker names, amounts or times, and it can't tell trackers and entries apart.
+              data. It can't read your tracker names, amounts or times.
             </p>
-            <p>The server knows roughly how many records you have and when your device syncs. Your account key never leaves your device.</p>
+            <p>
+              The server knows roughly how many records you have, how big they are, and when your device syncs, which may hint at how much
+              you log. Your account key never leaves your device.
+            </p>
           </div>
         </section>
         <p class="small muted" style={{ textAlign: "center" }}>
@@ -45,7 +48,8 @@ function AccountSection() {
         class="btn block"
         onClick={() => {
           if (pending > 0 && !confirmSignOut) return setConfirmSignOut(true);
-          void signOut();
+          // Back to the home screen, so signing in again doesn't land here.
+          void signOut().then(() => navigate("/", true));
         }}
       >
         {confirmSignOut ? `Sign out and lose ${pending} unsynced change${pending === 1 ? "" : "s"}?` : "Sign out of this device"}
@@ -56,6 +60,7 @@ function AccountSection() {
           if (!confirmDelete) return setConfirmDelete(true);
           try {
             await deleteAccount();
+            navigate("/", true);
           } catch {
             showToast("Couldn't delete your account. Check your connection.", { tone: "danger" });
           }

@@ -307,7 +307,7 @@ function SyncBanner() {
   if (state === "signedOut") {
     return (
       <div class="banner">
-        <span class="grow">You've been signed out. Your entries are safe on this device. Sign in to back them up.</span>
+        <span class="grow">You've been signed out. Your entries are still on this device. Sign in to back them up.</span>
         <button class="btn primary" onClick={() => navigate("/signin")}>
           Sign in
         </button>

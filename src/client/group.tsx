@@ -1,7 +1,7 @@
 import { useState } from "preact/hooks";
 import { NameForm, Reorder, TrackerCard } from "./home";
 import { createTracker, deleteGroup, groups, renameGroup, trackersIn } from "./store";
-import { Icon, TopBar, goBack, goBackTwice, navigate, showToast } from "./ui";
+import { Icon, TopBar, goBack, goBackTwice, navigate, showToast, useLastSeen } from "./ui";
 
 /** A group's trackers. */
 export function GroupScreen({ id }: { id: string }) {
@@ -61,7 +61,7 @@ export function GroupScreen({ id }: { id: string }) {
 }
 
 export function GroupSettings({ id }: { id: string }) {
-  const group = groups.value.find((g) => g.id === id);
+  const group = useLastSeen(groups.value.find((g) => g.id === id));
   const [name, setName] = useState(group?.name ?? "");
   const [error, setError] = useState<string | null>(null);
   const [confirmDelete, setConfirmDelete] = useState(false);

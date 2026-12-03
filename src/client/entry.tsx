@@ -1,15 +1,17 @@
 import { useState } from "preact/hooks";
 import { deleteEvent, eventsFor, restoreEvent, updateEvent } from "./store";
-import { formatAmount, fromDateTimeInput, roundAmount, toDateTimeInput } from "./stats";
-import { TopBar, formatTime, goBack, showToast } from "./ui";
+import { formatAmount, fromDateTimeInput, parseNumber, roundAmount, toDateTimeInput } from "./stats";
+import { TopBar, formatTime, goBack, showToast, useLastSeen } from "./ui";
 
 /** Edits one entry's time and amount. */
 export function EntryEditor({ trackerId, id }: { trackerId: string; id: string }) {
-  const event = eventsFor(trackerId).find((e) => e.id === id);
-  // The input only has minute precision; leaving it untouched keeps the original timestamp exactly.
+  const event = useLastSeen(eventsFor(trackerId).find((e) => e.id === id));
+  // Fields left untouched aren't saved: the time input only has minute precision, and the entry
+  // may have been changed on another device since this screen opened.
   const [initialWhen] = useState(() => (event ? toDateTimeInput(new Date(event.ts)) : ""));
   const [when, setWhen] = useState(initialWhen);
-  const [amount, setAmount] = useState(() => (event ? String(event.amount) : ""));
+  const [initialAmount] = useState(() => (event ? String(event.amount) : ""));
+  const [amount, setAmount] = useState(initialAmount);
   const [error, setError] = useState<string | null>(null);
   const back = () => goBack(`/t/${trackerId}/history`);
 
@@ -26,16 +28,17 @@ export function EntryEditor({ trackerId, id }: { trackerId: string; id: string }
 
   async function save(e: Event) {
     e.preventDefault();
-    const value = Number(amount.trim());
-    if (amount.trim() === "" || !Number.isFinite(value) || value <= 0) return setError("Enter an amount greater than 0.");
-    const date = when === initialWhen ? new Date(event!.ts) : fromDateTimeInput(when);
-    if (!date || Number.isNaN(date.getTime())) return setError("Enter a date and time.");
-    if (date.getTime() > Date.now() + 60_000) return setError("The time can't be in the future.");
+    const value = parseNumber(amount);
+    if (!Number.isFinite(value) || value <= 0) return setError("Enter an amount greater than 0.");
+    const date = when === initialWhen ? null : fromDateTimeInput(when);
+    if (when !== initialWhen && (!date || Number.isNaN(date.getTime()))) return setError("Enter a date and time.");
+    if (date && date.getTime() > Date.now() + 60_000) return setError("The time can't be in the future.");
 
-    const ts = date.getTime();
-    const logged = roundAmount(value);
-    if (ts !== event!.ts || logged !== event!.amount) {
-      const previous = await updateEvent(id, { ts, amount: logged });
+    const patch: { ts?: number; amount?: number } = {};
+    if (date && date.getTime() !== event!.ts) patch.ts = date.getTime();
+    if (amount !== initialAmount && roundAmount(value) !== event!.amount) patch.amount = roundAmount(value);
+    if (patch.ts !== undefined || patch.amount !== undefined) {
+      const previous = await updateEvent(id, patch);
       if (previous) showToast("Entry saved", { action: { label: "Undo", run: () => void restoreEvent(id, previous) } });
     }
     back();

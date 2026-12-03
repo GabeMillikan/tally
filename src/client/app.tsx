@@ -4,7 +4,7 @@ import { EntryEditor } from "./entry";
 import { GroupScreen, GroupSettings } from "./group";
 import { Home } from "./home";
 import { Settings } from "./settings";
-import { phase, signIn, signUp } from "./store";
+import { pendingChanges, phase, signIn, signUp } from "./store";
 import { TrackerSettings } from "./tracker-settings";
 import { TrackerScreen } from "./tracker";
 import { Icon, ToastView, goBack, route, showToast } from "./ui";
@@ -72,11 +72,18 @@ function Gate() {
 
 /** Shown when the session ended but this device still has the account's data. */
 function SignInAgain() {
+  const pending = pendingChanges.value;
   return (
     <main class="gate">
       <div class="stack">
         <h1>Sign in again</h1>
-        <p class="lede">You were signed out. Your entries are safe on this device. Sign in to keep backing them up.</p>
+        <p class="lede">You were signed out. Your entries are still on this device. Sign in with the same account key to keep backing them up.</p>
+        {pending > 0 && (
+          <p class="muted small">
+            Signing in to a different account replaces this device's data, and the {pending} change{pending === 1 ? "" : "s"} not backed up yet
+            would be lost.
+          </p>
+        )}
       </div>
       <SignInForm onDone={() => goBack()} />
       <button class="btn ghost" onClick={() => goBack()}>

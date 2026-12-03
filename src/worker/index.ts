@@ -52,9 +52,9 @@ async function route(request: Request, env: Env, url: URL): Promise<Response> {
   if (pathname === "/auth/signout" && method === "POST") return signOut(request, env);
 
   if (pathname.startsWith("/api/")) {
-    const userId = await requireUser(request, env);
-    if (pathname === "/api/sync" && method === "POST") return sync(request, env, userId);
-    if (pathname === "/api/account" && method === "DELETE") return deleteAccount(env, userId);
+    const session = await requireUser(request, env);
+    if (pathname === "/api/sync" && method === "POST") return withCookies(await sync(request, env, session.userId), ...session.cookies);
+    if (pathname === "/api/account" && method === "DELETE") return deleteAccount(env, session.userId);
   }
   throw new HttpError(404, "Not found");
 }
@@ -110,13 +110,25 @@ async function signOut(request: Request, env: Env): Promise<Response> {
   return withCookies(Response.json({ ok: true }), cookie(SESSION_COOKIE, "", 0));
 }
 
-async function requireUser(request: Request, env: Env): Promise<string> {
+/**
+ * The signed-in user. A session in use is extended (at most once a day), so a device that keeps
+ * syncing stays signed in; `cookies` then holds the renewed cookie, for the response.
+ */
+async function requireUser(request: Request, env: Env): Promise<{ userId: string; cookies: string[] }> {
   const token = getCookie(request, SESSION_COOKIE);
   if (token) {
-    const row = await env.DB.prepare("SELECT user_id FROM sessions WHERE token_hash = ? AND expires_at > ?")
-      .bind(await sha256(token), Date.now())
-      .first<{ user_id: string }>();
-    if (row) return row.user_id;
+    const tokenHash = await sha256(token);
+    const now = Date.now();
+    const row = await env.DB.prepare("SELECT user_id, expires_at FROM sessions WHERE token_hash = ? AND expires_at > ?")
+      .bind(tokenHash, now)
+      .first<{ user_id: string; expires_at: number }>();
+    if (row) {
+      const maxAge = SESSION_DAYS * 86400;
+      const expiresAt = now + maxAge * 1000;
+      if (expiresAt - row.expires_at < 86_400_000) return { userId: row.user_id, cookies: [] };
+      await env.DB.prepare("UPDATE sessions SET expires_at = ? WHERE token_hash = ?").bind(expiresAt, tokenHash).run();
+      return { userId: row.user_id, cookies: [cookie(SESSION_COOKIE, token, maxAge)] };
+    }
   }
   throw new HttpError(401, "Not signed in");
 }

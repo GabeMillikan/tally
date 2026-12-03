@@ -2,6 +2,7 @@
 
 import { signal } from "@preact/signals";
 import type { ComponentChildren } from "preact";
+import { useRef } from "preact/hooks";
 import type { Limit } from "./model";
 import type { LimitStatus } from "./stats";
 import { formatAmount } from "./stats";
@@ -39,24 +40,61 @@ document.addEventListener("visibilitychange", () => {
   }
   resetToHome();
   route.value = parseHash();
+  scrollTo(0, 0);
+  if (import.meta.env.PROD) void reloadIfUpdated();
 });
 
+/**
+ * Closes the keyboard before a screen changes. Otherwise iOS can leave the page shifted up after
+ * the keyboard goes away, with the top bar partly or fully off screen.
+ */
+function closeKeyboard(): void {
+  if (document.activeElement instanceof HTMLElement) document.activeElement.blur();
+}
+
+/** Opens a screen, at its top. */
 export function navigate(path: string, replace = false): void {
+  closeKeyboard();
   if (replace) history.replaceState(history.state, "", `#${path}`);
   else history.pushState({ inApp: true }, "", `#${path}`);
   route.value = parseHash();
+  scrollTo(0, 0);
 }
 
 /** Leaves this screen and the one it was opened from, e.g. a settings screen after deleting what it was for. */
 export function goBackTwice(fallback = "/"): void {
+  closeKeyboard();
   if (history.state?.inApp && history.length > 2) history.go(-2);
   else navigate(fallback, true);
 }
 
 /** Goes back if this history entry was pushed by the app, otherwise replaces it with `fallback`. */
 export function goBack(fallback = "/"): void {
+  closeKeyboard();
   if (history.state?.inApp) history.back();
   else navigate(fallback, true);
+}
+
+/** Reloads if a new version was deployed since this page loaded, since an installed app can stay open for days. */
+async function reloadIfUpdated(): Promise<void> {
+  const script = document.querySelector('script[type="module"][src]')?.getAttribute("src");
+  if (!script) return;
+  try {
+    const response = await fetch("/", { cache: "no-store" });
+    if (response.ok && !(await response.text()).includes(script)) location.reload();
+  } catch {
+    // Offline: check next time.
+  }
+}
+
+/**
+ * `value`, or the last one seen if it's gone. A screen for something just deleted keeps showing it
+ * while it closes, instead of flashing "Not found".
+ */
+export function useLastSeen<T>(value: T | undefined): T | undefined {
+  const last = useRef(value);
+  if (value !== undefined) last.current = value;
+  return last.current;
 }
 
 // ---------- Clock ----------
@@ -91,7 +129,7 @@ export function ToastView() {
   if (!t) return null;
   return (
     <div class={`toast ${t.tone}`} role="status" aria-live="polite">
-      <span class="msg" onClick={() => (toast.value = null)}>
+      <span class="msg">
         {t.tone === "danger" && <Icon name="alert" />}
         {t.message}
       </span>

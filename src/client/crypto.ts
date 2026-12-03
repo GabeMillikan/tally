@@ -16,8 +16,8 @@ const ALPHABET = "0123456789ABCDEFGHJKMNPQRSTVWXYZ";
 const KEY_CHARS = 24; // 24 × 5 bits = 120 bits.
 const PBKDF2_ITERATIONS = 600_000;
 
-/** Shortest secret accepted at sign-up, other than a key from generateAccountKey(). */
-export const MIN_SECRET_LENGTH = 16;
+/** Shortest secret accepted at sign-up, other than a key from generateAccountKey(). Chrome suggests 15-character passwords. */
+export const MIN_SECRET_LENGTH = 15;
 
 export interface AccountKeys {
   /** base64; sent to the server to sign in. */

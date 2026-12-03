@@ -1,6 +1,18 @@
 import { describe, expect, it } from "vitest";
 import type { UsageEvent } from "../src/client/model";
-import { bucketize, fromDateTimeInput, hourOfDay, limitStatus, rollingAverage, startOf, toDateInput, toDateTimeInput } from "../src/client/stats";
+import {
+  bucketize,
+  daysBetween,
+  formatAmount,
+  fromDateTimeInput,
+  hourOfDay,
+  limitStatus,
+  parseNumber,
+  rollingAverage,
+  startOf,
+  toDateInput,
+  toDateTimeInput,
+} from "../src/client/stats";
 
 const at = (y: number, m: number, d: number, h = 12) => new Date(y, m - 1, d, h).getTime();
 const ev = (ts: number, amount = 1): UsageEvent => ({ type: "event", trackerId: "t", ts, amount });
@@ -62,6 +74,22 @@ describe("limitStatus", () => {
     expect(limitStatus(events, { value: 3, window: 1, unit: "day" }, now, 1.5)!.state).toBe("over");
     expect(limitStatus([], { value: 0, window: 1, unit: "day" }, now)!.state).toBe("ok");
     expect(limitStatus(events, undefined, now)).toBeNull();
+  });
+});
+
+describe("formatting and parsing", () => {
+  it("never shows -0, and reads decimal commas", () => {
+    expect(formatAmount(-1e-16)).toBe("0");
+    expect(parseNumber("2,5")).toBe(2.5);
+    expect(parseNumber(" 3 ")).toBe(3);
+    expect(parseNumber("")).toBeNaN();
+  });
+});
+
+describe("daysBetween", () => {
+  it("counts calendar days", () => {
+    expect(daysBetween(at(2026, 11, 30, 23), at(2026, 12, 1, 1))).toBe(1);
+    expect(daysBetween(at(2026, 12, 1, 1), at(2026, 12, 1, 23))).toBe(0);
   });
 });
 

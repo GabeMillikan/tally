@@ -55,7 +55,6 @@ body {
   font: 16px/1.4 var(--font);
   -webkit-text-size-adjust: 100%;
   -webkit-tap-highlight-color: transparent;
-  overscroll-behavior-y: none;
 }
 
 #app {
@@ -64,7 +63,8 @@ body {
   margin: 0 auto;
   display: flex;
   flex-direction: column;
-  padding: env(safe-area-inset-top) env(safe-area-inset-right) env(safe-area-inset-bottom) env(safe-area-inset-left);
+  /* The top inset is padded inside the top bar (and gate screens), so the sticky bar stays clear of the status bar when scrolled. */
+  padding: 0 env(safe-area-inset-right) env(safe-area-inset-bottom) env(safe-area-inset-left);
 }
 
 button,
@@ -121,8 +121,8 @@ p {
   display: flex;
   align-items: center;
   gap: 4px;
-  min-height: 56px;
-  padding: 0 8px;
+  min-height: calc(56px + env(safe-area-inset-top));
+  padding: env(safe-area-inset-top) 8px 0;
   background: var(--bg);
 }
 
@@ -342,7 +342,7 @@ p {
   flex-direction: column;
   justify-content: center;
   gap: 24px;
-  padding: 32px 24px;
+  padding: calc(32px + env(safe-area-inset-top)) 24px 32px;
 }
 
 .gate .logo {
@@ -685,6 +685,8 @@ p {
 }
 
 .amount {
+  /* The amount, numpad and Log button sit at the bottom, so the toast (placed just above the Log button) never covers it. */
+  margin-top: auto;
   display: flex;
   align-items: center;
   justify-content: space-between;
@@ -972,7 +974,8 @@ p {
 .toast {
   position: fixed;
   left: 50%;
-  bottom: calc(16px + env(safe-area-inset-bottom));
+  /* Clear of the Log button (the bottom 80px of the log screen), so tapping Log again can't hit Undo. */
+  bottom: calc(96px + env(safe-area-inset-bottom));
   transform: translateX(-50%);
   z-index: 20;
   display: flex;
@@ -987,6 +990,8 @@ p {
   box-shadow: 0 6px 24px rgba(0, 0, 0, 0.25);
   font-size: 15px;
   animation: toast-in 0.18s ease-out;
+  /* Taps go through to the screen, except on the toast's button. */
+  pointer-events: none;
 }
 
 .toast.danger {
@@ -1013,6 +1018,7 @@ p {
   background: rgba(255, 255, 255, 0.16);
   color: #fff;
   font-weight: 650;
+  pointer-events: auto;
 }
 
 @keyframes toast-in {

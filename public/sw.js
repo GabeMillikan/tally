@@ -31,7 +31,10 @@ self.addEventListener("fetch", (event) => {
   if (url.pathname.startsWith("/api/") || url.pathname.startsWith("/auth/")) return;
 
   if (request.mode === "navigate") {
-    event.respondWith(networkFirstShell());
+    event.respondWith(networkFirstShell(event));
+  } else if (url.pathname === "/") {
+    // The app checking for a new version: always ask the network.
+    return;
   } else if (url.pathname.startsWith("/assets/")) {
     // Hashed filenames never change, so cache-first is safe.
     event.respondWith(caches.match(request, { ignoreVary: true }).then((hit) => hit || fetchAndCache(request)));
@@ -40,38 +43,62 @@ self.addEventListener("fetch", (event) => {
   }
 });
 
-async function networkFirstShell() {
+async function networkFirstShell(event) {
   const cache = await caches.open(CACHE);
+  const cached = () => cache.match("/", { ignoreVary: true });
   try {
     const response = await Promise.race([
       fetch("/"),
       new Promise((_, reject) => setTimeout(() => reject(new Error("timeout")), 4000)),
     ]);
-    if (response.ok) {
-      const html = await response.clone().text();
-      await cache.put("/", response.clone());
-      // Cache the new build's assets and drop the old ones.
-      void cacheAssetsOf(cache, html, true);
-    }
+    if (!response.ok) return (await cached()) || response;
+    event.waitUntil(updateShell(cache, response.clone()));
     return response;
   } catch {
-    return (await cache.match("/", { ignoreVary: true })) || Response.error();
+    return (await cached()) || Response.error();
   }
 }
 
-async function cacheAssetsOf(cache, html, prune = false) {
-  const assets = new Set([...html.matchAll(/\/assets\/[^"'\s>]+/g)].map((m) => m[0]));
-  await Promise.all([...assets].map(async (path) => (await cache.match(path, { ignoreVary: true })) || cache.add(path)));
-  if (prune) {
-    for (const request of await cache.keys()) {
-      const path = new URL(request.url).pathname;
-      if (path.startsWith("/assets/") && !assets.has(path)) await cache.delete(request);
-    }
+/**
+ * Caches a new build: its assets first, then the page that needs them, then drops the old build's
+ * assets. If an asset can't be fetched, the cached page stays the old one, which still works.
+ */
+async function updateShell(cache, response) {
+  const html = await response.clone().text();
+  await cacheAssetsOf(cache, html);
+  await cache.put("/", response);
+  const keep = new Set(assetPaths(html));
+  for (const request of await cache.keys()) {
+    const path = new URL(request.url).pathname;
+    if (path.startsWith("/assets/") && !keep.has(path)) await cache.delete(request);
   }
+}
+
+async function cacheAssetsOf(cache, html) {
+  await Promise.all(
+    assetPaths(html).map(async (path) => {
+      if (await cache.match(path, { ignoreVary: true })) return;
+      const response = await fetch(path);
+      if (!cacheable(path, response)) throw new Error(`Couldn't fetch ${path}`);
+      await cache.put(path, response);
+    }),
+  );
+}
+
+function assetPaths(html) {
+  return [...new Set([...html.matchAll(/\/assets\/[^"'\s>]+/g)].map((m) => m[0]))];
+}
+
+/** A missing asset gets the app's page (the single-page fallback), which mustn't be cached as JS or CSS. */
+function cacheable(path, response) {
+  return response.ok && !(path.startsWith("/assets/") && (response.headers.get("Content-Type") || "").includes("text/html"));
 }
 
 async function fetchAndCache(request) {
   const response = await fetch(request);
-  if (response.ok) (await caches.open(CACHE)).put(request, response.clone());
+  if (cacheable(new URL(request.url).pathname, response)) {
+    const copy = response.clone();
+    void caches.open(CACHE).then((cache) => cache.put(request, copy));
+  }
   return response;
 }

@@ -5,6 +5,7 @@ import { deleteEvent, eventsFor, logEvent, trackers, type WithId } from "./store
 import {
   addUnits,
   bucketize,
+  daysBetween,
   formatAmount,
   fromDateInput,
   hourOfDay,
@@ -14,6 +15,7 @@ import {
   startOf,
   sumSince,
   windowMs,
+  type Bucket,
   type Unit,
 } from "./stats";
 import { Icon, LimitMeter, TopBar, formatDate, formatTime, goBack, navigate, now, showToast, timeAgo, windowLabel } from "./ui";
@@ -95,12 +97,17 @@ function LogTab({ tracker, events }: { tracker: WithId<Tracker>; events: UsageEv
   async function log() {
     if (!valid) return;
     const logged = roundAmount(amount);
-    const before = limitStatus(events, tracker.limit, Date.now());
-    const after = limitStatus(events, tracker.limit, Date.now(), logged);
-    const crossed = after?.state === "over" && before?.state !== "over" ? after : null;
-    const id = await logEvent(tracker.id, logged);
+    // Reset before saving, so digits typed while it saves aren't wiped afterwards.
     setEntry("1");
     setFresh(true);
+    const ts = Date.now();
+    now.value = ts; // So the meter and charts count it right away.
+    // Read now, not from the last render: a quick second tap must count the first one.
+    const current = eventsFor(tracker.id);
+    const before = limitStatus(current, tracker.limit, ts);
+    const after = limitStatus(current, tracker.limit, ts, logged);
+    const crossed = after?.state === "over" && before?.state !== "over" ? after : null;
+    const id = await logEvent(tracker.id, logged, ts);
     const undo = { label: "Undo", run: () => void deleteEvent(id) };
     if (crossed) {
       navigator.vibrate?.([60, 80, 60]);
@@ -180,7 +187,7 @@ function TrendsTab({ tracker, events }: { tracker: WithId<Tracker>; events: Usag
 
   const data = useMemo(() => {
     if (view === "hour") {
-      const days = Math.max(1, Math.min(HOUR_DAYS, Math.ceil((nowMs - startOf("day", dataStart).getTime()) / 86_400_000)));
+      const days = Math.max(1, Math.min(HOUR_DAYS, daysBetween(dataStart, nowMs) + 1));
       const hours = hourOfDay(events, days, nowMs);
       const points: ChartPoint[] = hours.map((total, h) => {
         const date = new Date(2000, 0, 1, h);
@@ -205,20 +212,23 @@ function TrendsTab({ tracker, events }: { tracker: WithId<Tracker>; events: Usag
       Math.max(0, startIndex),
     );
     const limit = chartLimit(tracker.limit, view);
+    const lastIndex = buckets.length - 1;
     const points: ChartPoint[] = buckets.slice(window - 1).map((b, i) => ({
       ...bucketLabels(unit, b.start),
       total: roundAmount(b.total),
-      avg: avg[i + window - 1],
+      // None for the current period: it isn't over, so it would drag the average down.
+      avg: i + window - 1 === lastIndex ? null : avg[i + window - 1],
       limit: limit && addUnits(unit, b.start, 1).getTime() > limitSince(limit) ? limit.value : null,
     }));
 
-    // Compare the last `window` periods (including the current one) with the `window` before.
-    const recent = bucketize(events, unit, window * 2, nowMs);
-    const sum = (bs: typeof recent) => bs.reduce((s, b) => s + b.total, 0);
-    const current = sum(recent.slice(window)) / window;
-    const previous = sum(recent.slice(0, window)) / window;
-    const hasPrevious = recent[window].start.getTime() > dataStart;
-    return { kind: "period" as const, points, current, previous: hasPrevious ? previous : null };
+    // Compare the last `window` full periods with the `window` before them. Periods before the
+    // tracker existed don't count, so a new tracker's averages aren't dragged down by them.
+    const full = bucketize(events, unit, window * 2 + 1, nowMs).slice(0, -1);
+    const average = (bs: Bucket[]) => {
+      const counted = bs.filter((b) => addUnits(unit, b.start, 1).getTime() > dataStart);
+      return counted.length ? counted.reduce((s, b) => s + b.total, 0) / counted.length : null;
+    };
+    return { kind: "period" as const, points, current: average(full.slice(window)), previous: average(full.slice(0, window)) };
   }, [view, events, nowMs, dataStart, tracker.limit]);
 
   return (
@@ -235,10 +245,10 @@ function TrendsTab({ tracker, events }: { tracker: WithId<Tracker>; events: Usag
         <div class="tiles">
           <div class="tile">
             <span class="label">
-              Avg per {VIEWS[view].per}, last {VIEWS[view].window} {VIEWS[view].per}s
+              Avg per {VIEWS[view].per}, last {VIEWS[view].window} full {VIEWS[view].per}s
             </span>
-            <span class="value">{formatAmount(data.current)}</span>
-            {data.previous !== null && <Delta current={data.current} previous={data.previous} />}
+            <span class="value">{data.current === null ? "–" : formatAmount(data.current)}</span>
+            {data.current !== null && data.previous !== null && <Delta current={data.current} previous={data.previous} />}
           </div>
           <div class="tile">
             <span class="label">
