@@ -5,7 +5,7 @@ import type { ComponentChildren } from "preact";
 import { useEffect, useRef } from "preact/hooks";
 import { isSpan, type Limit, type UsageEvent } from "./model";
 import type { LimitStatus, Milestone } from "./stats";
-import { daysBetween, formatAmount } from "./stats";
+import { daysBetween, formatAmount, startOf } from "./stats";
 
 // ---------- Routing (hash based, so the static asset server needs no route config) ----------
 
@@ -273,10 +273,11 @@ export function formatDuration(ms: number): string {
 /**
  * When an entry happened: "3:40 PM", or for one spread over a period, "10:15 AM – 3:15 PM". A
  * period that began on an earlier day says which: "Wed 10:00 PM – 2:00 AM", "Nov 20, 9:00 AM – 2:00 AM".
+ * `dayOf` says which day a moment belongs to (by default, its calendar day).
  */
-export function formatEntryTime(event: UsageEvent): string {
+export function formatEntryTime(event: UsageEvent, dayOf: (ts: number) => Date = (ts) => startOf("day", ts)): string {
   if (!isSpan(event)) return formatTime(event.ts);
-  const days = daysBetween(event.start, event.ts);
+  const days = daysBetween(dayOf(event.start).getTime(), dayOf(event.ts).getTime());
   const start = new Date(event.start);
   const day = days === 0 ? "" : days < 7 ? `${formatDate(start, { weekday: "short" })} ` : `${formatDate(start, { month: "short", day: "numeric" })}, `;
   return `${day}${formatTime(event.start)} – ${formatTime(event.ts)}`;

@@ -7,6 +7,7 @@ import {
   firstMoment,
   formatAmount,
   fromDateTimeInput,
+  historyDay,
   hourOfDay,
   limitMilestones,
   limitStatus,
@@ -168,6 +169,15 @@ describe("formatting and parsing", () => {
     expect(parseNumber("2,5")).toBe(2.5);
     expect(parseNumber(" 3 ")).toBe(3);
     expect(parseNumber("")).toBeNaN();
+  });
+});
+
+describe("historyDay", () => {
+  it("keeps anything before 4am with the night before", () => {
+    expect(toDateInput(historyDay(at(2026, 12, 4, 0)))).toBe("2026-12-03");
+    expect(toDateInput(historyDay(at(2026, 12, 4, 3) + 59 * 60_000))).toBe("2026-12-03");
+    expect(toDateInput(historyDay(at(2026, 12, 4, 4)))).toBe("2026-12-04");
+    expect(toDateInput(historyDay(at(2026, 12, 1, 2)))).toBe("2026-11-30"); // Across a month
   });
 });
 

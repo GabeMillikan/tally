@@ -8,6 +8,7 @@ import {
   daysBetween,
   firstMoment,
   formatAmount,
+  historyDay,
   fromDateInput,
   hourOfDay,
   limitMilestones,
@@ -422,7 +423,7 @@ function HistoryTab({ events }: { events: WithId<UsageEvent>[] }) {
     const groups: { start: Date; total: number; entries: WithId<UsageEvent>[] }[] = [];
     for (let i = events.length - 1; i >= 0; i--) {
       const e = events[i];
-      const start = startOf("day", e.ts);
+      const start = historyDay(e.ts);
       let group = groups[groups.length - 1];
       if (!group || group.start.getTime() !== start.getTime()) groups.push((group = { start, total: 0, entries: [] }));
       group.total += e.amount;
@@ -452,9 +453,9 @@ function HistoryTab({ events }: { events: WithId<UsageEvent>[] }) {
                 key={e.id}
                 class="entry"
                 onClick={() => navigate(`/t/${e.trackerId}/entry/${e.id}`)}
-                aria-label={`Edit ${formatAmount(e.amount)}${isSpan(e) ? "," : " at"} ${formatEntryTime(e)}`}
+                aria-label={`Edit ${formatAmount(e.amount)}${isSpan(e) ? "," : " at"} ${formatEntryTime(e, historyDay)}`}
               >
-                <span class="time">{formatEntryTime(e)}</span>
+                <span class="time">{formatEntryTime(e, historyDay)}</span>
                 <span class="amt">{formatAmount(e.amount)}</span>
                 <Icon name="edit" />
               </button>

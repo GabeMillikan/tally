@@ -48,6 +48,18 @@ export function addUnits(unit: Unit, date: Date, n: number): Date {
   return new Date(date.getFullYear(), date.getMonth() + (unit === "month" ? n : 0), date.getDate() + days);
 }
 
+/** The hour History's days start at: anything earlier counts as the night before. */
+export const NIGHT_ENDS_HOUR = 4;
+
+/**
+ * The day History lists an entry ending at `ts` under: its own, or the day before if it's before
+ * 4am, so a late night stays with the evening it began ("Thursday night" runs until 4am Friday).
+ */
+export function historyDay(ts: number): Date {
+  const day = startOf("day", ts);
+  return new Date(ts).getHours() < NIGHT_ENDS_HOUR ? addUnits("day", day, -1) : day;
+}
+
 /** Calendar days from one date's day to another's (0 for the same day), whatever DST does in between. */
 export function daysBetween(from: number, to: number): number {
   return Math.round((startOf("day", to).getTime() - startOf("day", from).getTime()) / DAY_MS);
