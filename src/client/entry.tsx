@@ -3,7 +3,7 @@ import { useRef, useState } from "preact/hooks";
 import { isSpan, type Tracker, type UsageEvent } from "./model";
 import { deleteEvent, eventsFor, logEvent, restoreEvent, trackers, updateEvent, type WithId } from "./store";
 import { crossings, formatAmount, fromDateTimeInput, parseNumber, roundAmount, toDateTimeInput, type Crossings } from "./stats";
-import { Icon, TopBar, announceEntry, entryHaptic, formatDuration, formatEntryTime, formatTime, goBack, now, showToast, useLastSeen } from "./ui";
+import { Icon, TopBar, announceEntry, entryHaptic, formatDuration, formatEntryTime, formatTime, formatWhen, goBack, now, showToast, useLastSeen } from "./ui";
 
 type Mode = "time" | "period";
 
@@ -31,8 +31,6 @@ interface Moment {
 const HOUR_MS = 3_600_000;
 /** Quick picks for a period's length, in hours, ending at its "To" time. */
 const LENGTHS = [1, 2, 3, 4, 5, 6, 8, 12, 24];
-/** How far in the future a new time may be, for a clock that's a little behind another device's. */
-const FUTURE_SLACK_MS = 60_000;
 
 /** Logs an amount at an earlier time, or spread over a period (e.g. 3 over the last 5 hours). */
 export function NewEntry({ trackerId, amount }: { trackerId: string; amount?: string }) {
@@ -52,7 +50,9 @@ export function NewEntry({ trackerId, amount }: { trackerId: string; amount?: st
     const change = changeOf(tracker!, eventsFor(trackerId), values, nowMs);
     entryHaptic(change);
     const id = await logEvent(trackerId, values.amount, values.ts, values.start);
-    const when = values.start === undefined ? `at ${formatTime(values.ts)}` : `over ${formatDuration(values.ts - values.start)}`;
+    // Logged ahead of time, a later day says which.
+    const time = values.ts > nowMs ? formatWhen(values.ts, nowMs) : formatTime(values.ts);
+    const when = values.start === undefined ? `at ${time}` : `over ${formatDuration(values.ts - values.start)}`;
     announceEntry(`Logged ${formatAmount(values.amount)} ${when}`, tracker!, change, () => void deleteEvent(id));
     back();
   }
@@ -60,7 +60,7 @@ export function NewEntry({ trackerId, amount }: { trackerId: string; amount?: st
   return (
     <div class="screen">
       <TopBar title="Custom log" back={back} />
-      <EntryForm tracker={tracker} initial={initial} since={events[events.length - 1]?.ts} submitLabel={(a) => `Log ${a}`} onSave={save} />
+      <EntryForm tracker={tracker} initial={initial} events={events} submitLabel={(a) => `Log ${a}`} onSave={save} />
     </div>
   );
 }
@@ -126,13 +126,13 @@ function EntryForm(props: {
   initial: Initial;
   /** The entry being edited, which the new values replace when checking the limit and goal. */
   editing?: string;
-  /** When the latest entry ended, for a period "Since last". */
-  since?: number;
+  /** The tracker's entries, for a period "Since last" (the latest to end before the period does). */
+  events?: UsageEvent[];
   submitLabel: (amount: string) => string;
   onSave: (values: Values) => Promise<void>;
   children?: ComponentChildren;
 }) {
-  const { tracker, initial, since } = props;
+  const { tracker, initial } = props;
   const [initialAmount] = useState(() => String(initial.amount));
   const [initialStart] = useState(() => moment(initial.start));
   const [initialEnd] = useState(() => moment(initial.end));
@@ -153,7 +153,6 @@ function EntryForm(props: {
   function check(): Values | string {
     if (!amountOk) return "Enter an amount greater than 0.";
     if (Number.isNaN(end.ms) || (period && Number.isNaN(start.ms))) return period ? "Enter when the period started and ended." : "Enter a date and time.";
-    if (end !== initialEnd && end.ms > Date.now() + FUTURE_SLACK_MS) return period ? "The period can't end in the future." : "The time can't be in the future.";
     if (period && !(length > 0)) return "The period has to start before it ends.";
     return period ? { amount, ts: end.ms, start: start.ms } : { amount, ts: end.ms };
   }
@@ -177,8 +176,7 @@ function EntryForm(props: {
     }
   }
 
-  const maxTime = toDateTimeInput(new Date(nowMs));
-  const sinceLast = since !== undefined && since < end.ms ? since : undefined;
+  const sinceLast = props.events && lastEndBefore(props.events, end.ms);
 
   return (
     <form class="content" onSubmit={submit}>
@@ -235,18 +233,18 @@ function EntryForm(props: {
           </div>
           <label class="field">
             From
-            <input class="input" type="datetime-local" value={start.text} max={maxTime} onInput={(e) => setStart(typed(e.currentTarget.value, initialStart))} />
+            <input class="input" type="datetime-local" value={start.text} onInput={(e) => setStart(typed(e.currentTarget.value, initialStart))} />
           </label>
           <label class="field">
             To
-            <input class="input" type="datetime-local" value={end.text} max={maxTime} onInput={(e) => setEnd(typed(e.currentTarget.value, initialEnd))} />
+            <input class="input" type="datetime-local" value={end.text} onInput={(e) => setEnd(typed(e.currentTarget.value, initialEnd))} />
           </label>
           {length > 0 && <p class="muted small">{spreadLabel(amountOk ? amount : null, length)}</p>}
         </>
       ) : (
         <label class="field">
           Time
-          <input class="input" type="datetime-local" value={end.text} max={maxTime} onInput={(e) => setEnd(typed(e.currentTarget.value, initialEnd))} />
+          <input class="input" type="datetime-local" value={end.text} onInput={(e) => setEnd(typed(e.currentTarget.value, initialEnd))} />
         </label>
       )}
 
@@ -269,6 +267,12 @@ function EntryForm(props: {
       {props.children}
     </form>
   );
+}
+
+/** When the latest entry to end before `ms` ended. Undefined with none (or no `ms`). `events` must be sorted by ts. */
+function lastEndBefore(events: UsageEvent[], ms: number): number | undefined {
+  for (let i = events.length - 1; i >= 0; i--) if (events[i].ts < ms) return events[i].ts;
+  return undefined;
 }
 
 function moment(ms: number): Moment {
