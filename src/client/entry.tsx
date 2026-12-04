@@ -3,7 +3,7 @@ import { useRef, useState } from "preact/hooks";
 import { isSpan, type Tracker, type UsageEvent } from "./model";
 import { deleteEvent, eventsFor, logEvent, restoreEvent, trackers, updateEvent, type WithId } from "./store";
 import { amountInWindow, formatAmount, fromDateTimeInput, limitStatus, parseNumber, roundAmount, toDateTimeInput, type LimitStatus } from "./stats";
-import { Icon, TopBar, announceEntry, formatDuration, formatEntryTime, formatTime, goBack, now, showToast, useLastSeen } from "./ui";
+import { Icon, TopBar, announceEntry, entryHaptic, formatDuration, formatEntryTime, formatTime, goBack, now, showToast, useLastSeen } from "./ui";
 
 type Mode = "time" | "period";
 
@@ -50,6 +50,7 @@ export function NewEntry({ trackerId, amount }: { trackerId: string; amount?: st
     const nowMs = Date.now();
     now.value = nowMs; // So the meter and charts count it right away.
     const crossed = crossesLimit(tracker!, eventsFor(trackerId), values, nowMs);
+    entryHaptic(crossed);
     const id = await logEvent(trackerId, values.amount, values.ts, values.start);
     const when = values.start === undefined ? `at ${formatTime(values.ts)}` : `over ${formatDuration(values.ts - values.start)}`;
     announceEntry(`Logged ${formatAmount(values.amount)} ${when}`, crossed, tracker!.limit, () => void deleteEvent(id));
@@ -90,6 +91,7 @@ export function EntryEditor({ trackerId, id }: { trackerId: string; id: string }
       const nowMs = Date.now();
       now.value = nowMs;
       const crossed = crossesLimit(tracker!, eventsFor(trackerId), values, nowMs, id);
+      entryHaptic(crossed);
       const previous = await updateEvent(id, patch);
       if (previous) announceEntry("Entry saved", crossed, tracker!.limit, () => void restoreEvent(id, previous));
     }
