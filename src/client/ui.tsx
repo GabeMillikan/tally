@@ -18,26 +18,25 @@ function resetToHome(): void {
   if (location.hash) history.replaceState(null, "", location.pathname + location.search);
 }
 
-// Opening the app always lands on the home screen: on launch, and when it comes back from the background.
+// Opening the app lands on the home screen: on launch, and when it comes back from a while in the background.
 resetToHome();
 
 export const route = signal(parseHash());
 addEventListener("hashchange", () => (route.value = parseHash()));
 
-// Some pickers hide the page and some don't, so the exemption also runs out on its own.
-let keepScreenUntil = 0;
-
-/** Call before opening a file picker or share sheet, so coming back from it stays on the current screen. */
-export function keepScreenOnNextReturn(): void {
-  keepScreenUntil = Date.now() + 5 * 60_000;
-}
+/**
+ * How long the app can be in the background and still come back to the screen it was on. This also
+ * covers file pickers and share sheets, which hide the page while they're open.
+ */
+const RESUME_WITHIN = 5 * 60_000;
+let hiddenAt = 0;
 
 document.addEventListener("visibilitychange", () => {
-  if (document.visibilityState !== "visible") return;
-  if (Date.now() < keepScreenUntil) {
-    keepScreenUntil = 0;
+  if (document.visibilityState === "hidden") {
+    hiddenAt = Date.now();
     return;
   }
+  if (Date.now() - hiddenAt < RESUME_WITHIN) return;
   resetToHome();
   route.value = parseHash();
   scrollTo(0, 0);

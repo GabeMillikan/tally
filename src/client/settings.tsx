@@ -2,7 +2,7 @@ import { useRef, useState } from "preact/hooks";
 import { BackupError, parseBackup, type ParsedBackup } from "./backup";
 import { toDateInput } from "./stats";
 import { deleteAccount, exportBackup, importBackup, pendingChanges, signOut, syncNow, syncState } from "./store";
-import { TopBar, goBack, keepScreenOnNextReturn, navigate, showToast } from "./ui";
+import { TopBar, goBack, navigate, showToast } from "./ui";
 
 export function Settings() {
   return (
@@ -131,10 +131,7 @@ function BackupSection() {
             <button
               class="btn"
               style={{ flex: 1 }}
-              onClick={() => {
-                keepScreenOnNextReturn();
-                fileInput.current?.click();
-              }}
+              onClick={() => fileInput.current?.click()}
             >
               Import
             </button>
@@ -169,7 +166,6 @@ async function exportFile(): Promise<void> {
   const file = new File([JSON.stringify(exportBackup(), null, 2)], name, { type: "application/json" });
   if (matchMedia("(pointer: coarse)").matches && navigator.canShare?.({ files: [file] })) {
     try {
-      keepScreenOnNextReturn();
       await navigator.share({ files: [file] });
       return;
     } catch (err) {
