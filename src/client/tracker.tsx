@@ -32,6 +32,8 @@ import {
   LimitTimers,
   TopBar,
   announceEntry,
+  entryHaptic,
+  haptic,
   formatDate,
   formatEntryTime,
   formatTime,
@@ -106,7 +108,7 @@ function LogTab({ tracker, events }: { tracker: WithId<Tracker>; events: UsageEv
   const last = events[events.length - 1];
 
   function press(key: string) {
-    navigator.vibrate?.(5);
+    haptic("tap");
     if (key === "back") {
       setEntry((fresh ? "" : entry.slice(0, -1)) || "0");
     } else if (key === ".") {
@@ -134,6 +136,7 @@ function LogTab({ tracker, events }: { tracker: WithId<Tracker>; events: UsageEv
     const before = limitStatus(current, tracker.limit, ts);
     const after = limitStatus(current, tracker.limit, ts, logged);
     const crossed = after?.state === "over" && before?.state !== "over" ? after : null;
+    entryHaptic(crossed);
     const id = await logEvent(tracker.id, logged, ts);
     announceEntry(`Logged ${formatAmount(logged)}`, crossed, tracker.limit, () => void deleteEvent(id));
   }

@@ -114,6 +114,51 @@ export function useWakeAt(at: number | null | undefined): void {
   }, [at]);
 }
 
+// ---------- Haptics ----------
+
+let iosSwitch: HTMLLabelElement | undefined;
+
+/** One tick on iOS, which has no `navigator.vibrate`: Safari (17.4+) gives one when a switch is toggled. */
+function iosTick(): void {
+  if (!iosSwitch) {
+    iosSwitch = document.createElement("label");
+    iosSwitch.setAttribute("aria-hidden", "true");
+    iosSwitch.style.display = "none";
+    const input = document.createElement("input");
+    input.type = "checkbox";
+    input.setAttribute("switch", "");
+    input.tabIndex = -1;
+    iosSwitch.append(input);
+    document.body.append(iosSwitch);
+  }
+  iosSwitch.click();
+}
+
+const PATTERNS = { tap: [5], success: [30], warning: [60, 80, 60] } as const;
+
+/**
+ * Vibrates, where the device can. Call it straight from a tap's handler, before any `await`: both
+ * Android and iOS ignore it once the tap has been handled.
+ */
+export function haptic(kind: keyof typeof PATTERNS): void {
+  const pattern = PATTERNS[kind];
+  if (typeof navigator.vibrate === "function") {
+    navigator.vibrate(pattern as unknown as number[]);
+    return;
+  }
+  // iOS ticks are all alike, so a pattern becomes that many ticks.
+  const pulses = Math.ceil(pattern.length / 2);
+  for (let i = 0; i < pulses; i++) {
+    if (i === 0) iosTick();
+    else setTimeout(iosTick, i * 120);
+  }
+}
+
+/** The haptic for logging or saving an entry: a warning if it puts the tracker over its limit. */
+export function entryHaptic(crossed: LimitStatus | null): void {
+  haptic(crossed ? "warning" : "success");
+}
+
 // ---------- Toast ----------
 
 interface Toast {
@@ -137,19 +182,18 @@ export function showToast(message: string, options: { tone?: Toast["tone"]; acti
 
 /**
  * Confirms that an entry was logged or saved, with undo. If that's what put the tracker over its
- * limit (`crossed`), warns about that instead.
+ * limit (`crossed`), warns about that instead. Doesn't vibrate: that's `entryHaptic`, which has to
+ * run before the save's `await`.
  */
 export function announceEntry(message: string, crossed: LimitStatus | null, limit: Limit | undefined, undo: () => void): void {
   const action = { label: "Undo", run: undo };
   if (crossed && limit) {
-    navigator.vibrate?.([60, 80, 60]);
     showToast(`Over your limit: ${formatAmount(crossed.total)} of ${formatAmount(crossed.limit)} in the ${windowLabel(limit).toLowerCase()}`, {
       tone: "danger",
       action,
       ms: 8000,
     });
   } else {
-    navigator.vibrate?.(20);
     showToast(message, { action });
   }
 }
