@@ -2,14 +2,20 @@
 
 export type WindowUnit = "hour" | "day";
 
-/** At most `value` in any rolling window of `window` `unit`s (e.g. 10 within the last 24 hours). */
-export interface Limit {
+/** An amount within a rolling window of `window` `unit`s, counted back from right now rather than from midnight. */
+export interface Rolling {
   value: number;
   window: number;
   unit: WindowUnit;
-  /** Local date (YYYY-MM-DD) the limit was turned on. Charts don't show it before then. */
+  /** Local date (YYYY-MM-DD) it was turned on. Charts don't show it before then. */
   since?: string;
 }
+
+/** At most `value` in any rolling window (e.g. 10 within the last 24 hours). */
+export type Limit = Rolling;
+
+/** At least `value` in the rolling window ending now (e.g. 2 within the last 7 days). */
+export type Goal = Rolling;
 
 export interface Tracker {
   type: "tracker";
@@ -18,6 +24,7 @@ export interface Tracker {
   /** Position on the home screen, or within its group. Trackers without one go last, oldest first. */
   order?: number;
   limit?: Limit;
+  goal?: Goal;
   /** The group it's in. If that group doesn't exist (e.g. it was deleted), the tracker is on the home screen. */
   groupId?: string;
 }

@@ -11,6 +11,8 @@ import {
   firstMoment,
   formatAmount,
   fromDateTimeInput,
+  goalMilestones,
+  goalStatus,
   historyDay,
   hourOfDay,
   limitMilestones,
@@ -24,7 +26,7 @@ import {
   usualByTimeOfDay,
   whenTotalAtMost,
 } from "../src/client/stats";
-import type { Limit } from "../src/client/model";
+import type { Goal, Limit } from "../src/client/model";
 
 const at = (y: number, m: number, d: number, h = 12) => new Date(y, m - 1, d, h).getTime();
 const ev = (ts: number, amount = 1): UsageEvent => ({ type: "event", trackerId: "t", ts, amount });
@@ -277,6 +279,53 @@ describe("limitStatus", () => {
     expect(limitStatus(events, { value: 3, window: 1, unit: "day" }, now, 1.5)!.state).toBe("over");
     expect(limitStatus([], { value: 0, window: 1, unit: "day" }, now)!.state).toBe("ok");
     expect(limitStatus(events, undefined, now)).toBeNull();
+  });
+});
+
+describe("goalStatus", () => {
+  it("totals a rolling window ending now, and is met at the goal or past it", () => {
+    const now = at(2026, 12, 2, 9);
+    const events = [ev(at(2026, 11, 25, 8)), ev(at(2026, 12, 1, 10))];
+    const goal: Goal = { value: 2, window: 7, unit: "day" };
+    // Nov 25 8am is just over 7 days back.
+    expect(goalStatus(events, goal, now)).toEqual({ total: 1, goal: 2, state: "short" });
+    expect(goalStatus(events, { ...goal, window: 8 }, now)).toEqual({ total: 2, goal: 2, state: "met" });
+    expect(goalStatus(events, { ...goal, value: 1 }, now)!.state).toBe("met");
+  });
+
+  it("includes a pending amount, and is null without a goal", () => {
+    const now = at(2026, 12, 2, 18);
+    const events = [ev(at(2026, 12, 2, 9), 0.1)];
+    expect(goalStatus(events, { value: 0.3, window: 1, unit: "day" }, now, 0.2)!.state).toBe("met"); // Not 0.30000000000000004 short
+    expect(goalStatus(events, undefined, now)).toBeNull();
+  });
+});
+
+describe("goalMilestones", () => {
+  const goal: Goal = { value: 2, window: 7, unit: "day" };
+  const now = at(2026, 12, 2, 18);
+
+  it("counts down to when the goal falls short, if nothing more is logged", () => {
+    const events = [ev(at(2026, 11, 27, 9)), ev(at(2026, 11, 30, 9)), ev(at(2026, 12, 1, 9))];
+    // 3 of 2: still met when Nov 27 ages out, short once Nov 30 does.
+    const [due] = goalMilestones(events, goal, now);
+    expect(due).toEqual({ label: "Goal due", at: at(2026, 12, 7, 9) + 1 });
+    expect(goalStatus(events, goal, due.at - 1)!.state).toBe("met");
+    expect(goalStatus(events, goal, due.at)!.state).toBe("short");
+  });
+
+  it("is empty when the goal isn't met", () => {
+    expect(goalMilestones([ev(at(2026, 12, 1, 9))], goal, now)).toEqual([]);
+    expect(goalMilestones([], goal, now)).toEqual([]);
+  });
+
+  it("drains an entry spread over a period steadily", () => {
+    // 4 over noon to 4pm today: 2 of it has left the window by 2pm a week on.
+    const events = [span(at(2026, 12, 2, 12), at(2026, 12, 2, 16), 4)];
+    const [due] = goalMilestones(events, { ...goal, value: 3 }, now);
+    expect(Math.abs(due.at - at(2026, 12, 9, 13))).toBeLessThan(1000);
+    expect(goalStatus(events, { ...goal, value: 3 }, due.at)!.state).toBe("short");
+    expect(goalStatus(events, { ...goal, value: 3 }, due.at - 60_000)!.state).toBe("met");
   });
 });
 

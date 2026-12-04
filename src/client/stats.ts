@@ -3,7 +3,7 @@
 // An entry spread over a period counts evenly across it: anything that totals a stretch of time
 // (a chart column, today, a limit's window) gets the share of its amount that falls within it.
 
-import { isSpan, type Limit, type UsageEvent } from "./model";
+import { isSpan, type Goal, type Limit, type Rolling, type UsageEvent } from "./model";
 
 export type Unit = "hour" | "day" | "week" | "month";
 
@@ -253,14 +253,14 @@ export function sumSince(events: UsageEvent[], from: number, to = Infinity): num
   return roundAmount(total);
 }
 
-/** Length of a limit's rolling window in ms. */
-export function windowMs(limit: Limit): number {
-  return limit.window * (limit.unit === "hour" ? HOUR_MS : DAY_MS);
+/** Length of a limit's or goal's rolling window in ms. */
+export function windowMs(rolling: Rolling): number {
+  return rolling.window * (rolling.unit === "hour" ? HOUR_MS : DAY_MS);
 }
 
-/** How much of an entry counts toward a limit's rolling window ending `now`. */
-export function amountInWindow(event: UsageEvent, limit: Limit, now: number): number {
-  return amountWithin(event, now - windowMs(limit), Infinity);
+/** How much of an entry counts toward a limit's or goal's rolling window ending `now`. */
+export function amountInWindow(event: UsageEvent, rolling: Rolling, now: number): number {
+  return amountWithin(event, now - windowMs(rolling), Infinity);
 }
 
 /** Compares the total within the limit's rolling window (plus a `pending` amount) to the limit. */
@@ -272,14 +272,14 @@ export function limitStatus(events: UsageEvent[], limit: Limit | undefined, now:
 }
 
 /**
- * When the total within the limit's rolling window will be `target` or less, if nothing more is
- * logged: `now` if it already is, otherwise the moment enough has aged out of the window. Null if it
- * never will (a negative target). `events` must be sorted by ts.
+ * When the total within a rolling window will be `target` or less, if nothing more is logged: `now`
+ * if it already is, otherwise the moment enough has aged out of the window. Null if it never will
+ * (a negative target). `events` must be sorted by ts.
  */
-export function whenTotalAtMost(events: UsageEvent[], limit: Limit, now: number, target: number): number | null {
+export function whenTotalAtMost(events: UsageEvent[], rolling: Rolling, now: number, target: number): number | null {
   target = roundAmount(target);
   if (target < 0) return null;
-  const span = windowMs(limit);
+  const span = windowMs(rolling);
   const from = now - span;
   // As the window moves on, a single entry drops out all at once, 1ms after it's `span` old (the
   // window includes its start). One spread over a period drains out steadily, from when its start
@@ -337,6 +337,33 @@ export function limitMilestones(events: UsageEvent[], limit: Limit, now: number,
   ];
   const ahead = candidates.filter((m): m is Milestone => m.at !== null && m.at > now).sort((a, b) => a.at - b.at);
   return ahead.filter((m, i) => i === 0 || m.at !== ahead[i - 1].at);
+}
+
+export interface GoalStatus {
+  /** Total within the goal's rolling window ending now. */
+  total: number;
+  goal: number;
+  /** "short" under the goal, "met" at or past it. */
+  state: "short" | "met";
+}
+
+/** Compares the total within the goal's rolling window (plus a `pending` amount) to the goal. */
+export function goalStatus(events: UsageEvent[], goal: Goal | undefined, now: number, pending = 0): GoalStatus | null {
+  if (!goal) return null;
+  const total = roundAmount(sumSince(events, now - windowMs(goal)) + pending);
+  return { total, goal: goal.value, state: total >= goal.value ? "met" : "short" };
+}
+
+/**
+ * When a goal that's met now falls short, if nothing more is logged: the moment enough has aged out
+ * of its window to leave the total under it. Log again before then to keep it met. Empty if it
+ * isn't met now. (A list, like limitMilestones, so both show the same way.)
+ */
+export function goalMilestones(events: UsageEvent[], goal: Goal, now: number): Milestone[] {
+  if (goalStatus(events, goal, now)?.state !== "met") return [];
+  // Totals are compared to 6 decimals (as roundAmount), so under the goal is a millionth less or lower.
+  const at = whenTotalAtMost(events, goal, now, goal.value - 1e-6);
+  return at === null ? [] : [{ label: "Goal due", at }];
 }
 
 /** Avoids float noise like 0.1 + 0.2 = 0.30000000000000004 in sums of user-entered decimals. */
