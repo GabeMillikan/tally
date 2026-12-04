@@ -1,6 +1,6 @@
 import { useState } from "preact/hooks";
 import { MIN_SECRET_LENGTH, generateAccountKey, isStrongEnough } from "./crypto";
-import { EntryEditor } from "./entry";
+import { EntryEditor, NewEntry } from "./entry";
 import { GroupScreen, GroupSettings } from "./group";
 import { Home } from "./home";
 import { Settings } from "./settings";
@@ -40,6 +40,7 @@ function Router() {
   if (first === "t" && id) {
     if (sub === "edit") return <TrackerSettings key={id} id={id} />;
     if (sub === "entry" && subId) return <EntryEditor key={subId} trackerId={id} id={subId} />;
+    if (sub === "custom") return <NewEntry key={id} trackerId={id} amount={subId} />;
     return <TrackerScreen key={id} id={id} tab={sub === "trends" || sub === "history" ? sub : "log"} />;
   }
   return <Home />;

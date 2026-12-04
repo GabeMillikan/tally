@@ -4,8 +4,11 @@ import { ID_PATTERN } from "../shared/api";
 import type { Group, Limit, RecordData, Tracker, UsageEvent } from "./model";
 
 const FORMAT = "tally-backup";
-/** 2 added groups. Version 1 files are still read; they just have none. */
-const VERSION = 2;
+/**
+ * 2 added groups, and 3 entries spread over a period (`start`), which older versions would read as
+ * single moments. Older files are still read; they just have neither.
+ */
+const VERSION = 3;
 const MAX_NAME_LENGTH = 200;
 
 type Exported<T extends RecordData> = Omit<T, "type"> & { id: string };
@@ -134,7 +137,12 @@ function toEntry(value: unknown): { id: string; data: UsageEvent } | null {
   if (!isObject(value) || !isId(value.id) || !isId(value.trackerId)) return null;
   if (!isFiniteNumber(value.ts) || Number.isNaN(new Date(value.ts).getTime())) return null;
   if (!isFiniteNumber(value.amount) || value.amount <= 0) return null;
-  return { id: value.id, data: { type: "event", trackerId: value.trackerId, ts: value.ts, amount: value.amount } };
+  const data: UsageEvent = { type: "event", trackerId: value.trackerId, ts: value.ts, amount: value.amount };
+  if (value.start !== undefined) {
+    if (!isFiniteNumber(value.start) || value.start >= value.ts) return null;
+    data.start = value.start;
+  }
+  return { id: value.id, data };
 }
 
 function isObject(value: unknown): value is Record<string, unknown> {

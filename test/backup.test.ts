@@ -14,13 +14,14 @@ const tracker: Tracker & { id: string } = {
 const grouped: Tracker & { id: string } = { id: "t2", type: "tracker", name: "Chest", createdAt: 1_700_000_050_000, groupId: "g1" };
 const entry: UsageEvent & { id: string } = { id: "e1", type: "event", trackerId: "t1", ts: 1_700_000_100_000, amount: 1.5 };
 const orphan: UsageEvent & { id: string } = { id: "e2", type: "event", trackerId: "gone", ts: 1_700_000_200_000, amount: 1 };
+const spread: UsageEvent & { id: string } = { id: "e3", type: "event", trackerId: "t1", start: 1_700_000_300_000, ts: 1_700_018_300_000, amount: 3.14 };
 
 const backupOf = (trackers: (Tracker & { id: string })[], entries: (UsageEvent & { id: string })[], groups: (Group & { id: string })[] = []) =>
   createBackup({ trackers, groups, entries });
 
 describe("backup", () => {
   it("round-trips trackers, groups and entries", () => {
-    const backup = createBackup({ trackers: [tracker, grouped], groups: [group], entries: [entry] }, new Date("2026-12-01T12:00:00Z"));
+    const backup = createBackup({ trackers: [tracker, grouped], groups: [group], entries: [entry, spread] }, new Date("2026-12-01T12:00:00Z"));
     expect(backup.exportedAt).toBe("2026-12-01T12:00:00.000Z");
     expect(backup.trackers[0]).not.toHaveProperty("type");
     expect(backup.groups[0]).not.toHaveProperty("type");
@@ -29,7 +30,7 @@ describe("backup", () => {
     const strip = <T extends { id: string }>({ id, ...data }: T) => ({ id, data });
     expect(parsed.trackers).toEqual([strip(tracker), strip(grouped)]);
     expect(parsed.groups).toEqual([strip(group)]);
-    expect(parsed.entries).toEqual([strip(entry)]);
+    expect(parsed.entries).toEqual([strip(entry), strip(spread)]);
   });
 
   it("reads version 1 files, which have no groups", () => {
@@ -75,6 +76,8 @@ describe("backup", () => {
       JSON.stringify({ ...valid, groups: [{ ...valid.groups[0], id: "t1" }] }),
       JSON.stringify({ ...valid, entries: [{ ...valid.entries[0], amount: "1" }] }),
       JSON.stringify({ ...valid, entries: [{ ...valid.entries[0], id: "t1" }] }),
+      JSON.stringify({ ...valid, entries: [{ ...valid.entries[0], start: valid.entries[0].ts }] }),
+      JSON.stringify({ ...valid, entries: [{ ...valid.entries[0], start: "yesterday" }] }),
     ];
     for (const text of bad) expect(() => parseBackup(text), text).toThrow(BackupError);
   });

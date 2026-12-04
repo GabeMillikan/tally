@@ -219,9 +219,12 @@ export async function deleteTracker(id: string): Promise<void> {
   await put([{ id, data: null }, ...eventsFor(id).map((e) => ({ id: e.id, data: null }))]);
 }
 
-export async function logEvent(trackerId: string, amount: number, ts = Date.now()): Promise<string> {
+/** Logs an amount: at `ts`, or with a `start`, spread over the period from `start` to `ts`. */
+export async function logEvent(trackerId: string, amount: number, ts = Date.now(), start?: number): Promise<string> {
   const id = crypto.randomUUID();
-  await put([{ id, data: { type: "event", trackerId, ts, amount } }]);
+  const data: UsageEvent = { type: "event", trackerId, ts, amount };
+  if (start !== undefined) data.start = start;
+  await put([{ id, data }]);
   return id;
 }
 
@@ -232,11 +235,18 @@ export async function deleteEvent(id: string): Promise<UsageEvent | null> {
   return data;
 }
 
-/** Changes an entry's time or amount. Returns the entry as it was, for undo. */
-export async function updateEvent(id: string, patch: Partial<Pick<UsageEvent, "ts" | "amount">>): Promise<UsageEvent | null> {
+/**
+ * Changes an entry's time, start or amount. A `start` of null makes it a single moment again.
+ * Returns the entry as it was, for undo.
+ */
+export async function updateEvent(id: string, patch: { ts?: number; amount?: number; start?: number | null }): Promise<UsageEvent | null> {
   const data = records.get(id)?.data;
   if (!isUsageEvent(data)) return null;
-  await put([{ id, data: { ...data, ...patch } }]);
+  const { start, ...rest } = patch;
+  const next: UsageEvent = { ...data, ...rest };
+  if (start === null) delete next.start;
+  else if (start !== undefined) next.start = start;
+  await put([{ id, data: next }]);
   return data;
 }
 

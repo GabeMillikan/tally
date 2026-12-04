@@ -3,7 +3,7 @@
 import { signal } from "@preact/signals";
 import type { ComponentChildren } from "preact";
 import { useEffect, useRef } from "preact/hooks";
-import type { Limit } from "./model";
+import { isSpan, type Limit, type UsageEvent } from "./model";
 import type { LimitStatus, Milestone } from "./stats";
 import { daysBetween, formatAmount } from "./stats";
 
@@ -135,6 +135,25 @@ export function showToast(message: string, options: { tone?: Toast["tone"]; acti
   }, options.ms ?? 5000);
 }
 
+/**
+ * Confirms that an entry was logged or saved, with undo. If that's what put the tracker over its
+ * limit (`crossed`), warns about that instead.
+ */
+export function announceEntry(message: string, crossed: LimitStatus | null, limit: Limit | undefined, undo: () => void): void {
+  const action = { label: "Undo", run: undo };
+  if (crossed && limit) {
+    navigator.vibrate?.([60, 80, 60]);
+    showToast(`Over your limit: ${formatAmount(crossed.total)} of ${formatAmount(crossed.limit)} in the ${windowLabel(limit).toLowerCase()}`, {
+      tone: "danger",
+      action,
+      ms: 8000,
+    });
+  } else {
+    navigator.vibrate?.(20);
+    showToast(message, { action });
+  }
+}
+
 export function ToastView() {
   const t = toast.value;
   if (!t) return null;
@@ -242,6 +261,27 @@ export function formatWait(ms: number): string {
   return hours % 24 ? `${Math.floor(hours / 24)}d ${hours % 24}h` : `${hours / 24}d`;
 }
 
+/** A length of time as "45m", "5h", "5h 15m" or "2d 4h", to the nearest minute (or hour, past a day). */
+export function formatDuration(ms: number): string {
+  const minutes = Math.round(ms / 60_000);
+  if (minutes < 60) return `${minutes}m`;
+  if (minutes < 24 * 60) return minutes % 60 ? `${Math.floor(minutes / 60)}h ${minutes % 60}m` : `${minutes / 60}h`;
+  const hours = Math.round(ms / 3_600_000);
+  return hours % 24 ? `${Math.floor(hours / 24)}d ${hours % 24}h` : `${hours / 24}d`;
+}
+
+/**
+ * When an entry happened: "3:40 PM", or for one spread over a period, "10:15 AM – 3:15 PM". A
+ * period that began on an earlier day says which: "Wed 10:00 PM – 2:00 AM", "Nov 20, 9:00 AM – 2:00 AM".
+ */
+export function formatEntryTime(event: UsageEvent): string {
+  if (!isSpan(event)) return formatTime(event.ts);
+  const days = daysBetween(event.start, event.ts);
+  const start = new Date(event.start);
+  const day = days === 0 ? "" : days < 7 ? `${formatDate(start, { weekday: "short" })} ` : `${formatDate(start, { month: "short", day: "numeric" })}, `;
+  return `${day}${formatTime(event.start)} – ${formatTime(event.ts)}`;
+}
+
 /** A time later today ("3:40 PM"), within the week ("Thu 8:12 AM"), or further off ("Dec 10"). */
 export function formatWhen(ts: number, nowMs: number): string {
   const days = daysBetween(nowMs, ts);
@@ -284,6 +324,7 @@ const ICONS: Record<string, string> = {
   folder: "M3 7a2 2 0 012-2h4l2 2h8a2 2 0 012 2v8a2 2 0 01-2 2H5a2 2 0 01-2-2z",
   chevron: "M9 5l7 7-7 7",
   grip: "M9 6h.01 M15 6h.01 M9 12h.01 M15 12h.01 M9 18h.01 M15 18h.01",
+  clock: "M21 12a9 9 0 11-18 0 9 9 0 0118 0z M12 7v5l3 3",
 };
 
 export function Icon({ name }: { name: keyof typeof ICONS | string }) {

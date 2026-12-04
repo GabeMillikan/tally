@@ -34,8 +34,13 @@ export interface Group {
 export interface UsageEvent {
   type: "event";
   trackerId: string;
-  /** Unix ms timestamp. */
+  /** Unix ms timestamp: when it happened, or for one spread over a period, when the period ended. */
   ts: number;
+  /**
+   * For an amount spread over a period (e.g. 3 over the last 5 hours): when the period began, before
+   * `ts`. The amount counts evenly across the period. Left out for an entry at a single moment.
+   */
+  start?: number;
   amount: number;
 }
 
@@ -51,4 +56,9 @@ export function isGroup(value: unknown): value is Group {
 
 export function isUsageEvent(value: unknown): value is UsageEvent {
   return typeof value === "object" && value !== null && (value as UsageEvent).type === "event";
+}
+
+/** An entry spread over a period. One whose start isn't before its end counts as a single moment. */
+export function isSpan(event: UsageEvent): event is UsageEvent & { start: number } {
+  return event.start !== undefined && event.start < event.ts;
 }

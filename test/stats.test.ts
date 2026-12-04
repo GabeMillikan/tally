@@ -1,8 +1,10 @@
 import { describe, expect, it } from "vitest";
 import type { UsageEvent } from "../src/client/model";
 import {
+  amountWithin,
   bucketize,
   daysBetween,
+  firstMoment,
   formatAmount,
   fromDateTimeInput,
   hourOfDay,
@@ -11,6 +13,7 @@ import {
   parseNumber,
   rollingAverage,
   startOf,
+  sumSince,
   toDateInput,
   toDateTimeInput,
   usualByTimeOfDay,
@@ -20,6 +23,9 @@ import type { Limit } from "../src/client/model";
 
 const at = (y: number, m: number, d: number, h = 12) => new Date(y, m - 1, d, h).getTime();
 const ev = (ts: number, amount = 1): UsageEvent => ({ type: "event", trackerId: "t", ts, amount });
+/** An amount spread over the period from `start` to `end`. */
+const span = (start: number, end: number, amount: number): UsageEvent => ({ type: "event", trackerId: "t", start, ts: end, amount });
+const HOUR = 3_600_000;
 
 describe("startOf", () => {
   it("starts weeks on Monday", () => {
@@ -179,5 +185,71 @@ describe("date-time inputs", () => {
     expect(fromDateTimeInput("2026-03-08T09:05")?.getTime()).toBe(new Date(2026, 2, 8, 9, 5).getTime());
     expect(fromDateTimeInput("2026-03-08T09:05:30")?.getTime()).toBe(new Date(2026, 2, 8, 9, 5, 30).getTime());
     expect(fromDateTimeInput("")).toBeNull();
+  });
+});
+
+describe("entries spread over a period", () => {
+  it("count the share of their amount that falls within a range", () => {
+    const e = span(at(2026, 12, 2, 10), at(2026, 12, 2, 14), 4);
+    expect(amountWithin(e, at(2026, 12, 2, 9), at(2026, 12, 2, 11))).toBe(1);
+    expect(amountWithin(e, at(2026, 12, 2, 13), Infinity)).toBe(1);
+    expect(amountWithin(e, at(2026, 12, 2, 14), Infinity)).toBe(0);
+    // A start that isn't before the end is a single moment.
+    expect(amountWithin({ ...ev(at(2026, 12, 2, 10), 4), start: at(2026, 12, 2, 10) }, at(2026, 12, 2, 10), Infinity)).toBe(4);
+    expect(firstMoment([ev(at(2026, 12, 2, 9)), e, ev(at(2026, 12, 2, 15))])).toBe(at(2026, 12, 2, 9));
+    expect(firstMoment([span(at(2026, 12, 1, 8), at(2026, 12, 2, 16), 1), ev(at(2026, 12, 2, 9))].sort((a, b) => a.ts - b.ts))).toBe(at(2026, 12, 1, 8));
+  });
+
+  it("split across the days and hours they cover", () => {
+    const now = at(2026, 11, 30, 18);
+    // 4 from 10pm to 2am: 2 on each side of midnight.
+    const events = [ev(at(2026, 11, 29, 20)), span(at(2026, 11, 29, 22), at(2026, 11, 30, 2), 4), ev(at(2026, 11, 30, 9))];
+    expect(bucketize(events, "day", 2, now).map((b) => b.total)).toEqual([3, 3]);
+    expect(sumSince(events, startOf("day", now).getTime())).toBe(3);
+    const hours = bucketize(events, "hour", 24, now);
+    expect(hours.find((b) => b.start.getTime() === at(2026, 11, 29, 23))!.total).toBe(1);
+    expect(hours.find((b) => b.start.getTime() === at(2026, 11, 30, 1))!.total).toBe(1);
+  });
+
+  it("split by hour of day, only within the days asked for", () => {
+    const now = at(2026, 12, 2, 20);
+    const hours = hourOfDay([span(at(2026, 12, 1, 22), at(2026, 12, 2, 1), 3), span(at(2026, 12, 2, 9), at(2026, 12, 2, 11) + HOUR / 2, 5)], 1, now);
+    expect(hours[23]).toBe(0); // Yesterday is outside the 1 day.
+    expect(hours[0]).toBe(1);
+    expect(hours[9]).toBe(2);
+    expect(hours[11]).toBe(1);
+    // Up to now, not past it.
+    const partway = hourOfDay([span(at(2026, 12, 2, 19), at(2026, 12, 2, 21), 2)], 1, at(2026, 12, 2, 19) + HOUR / 2);
+    expect(partway[19]).toBeCloseTo(0.5, 5);
+    expect(partway[20]).toBe(0);
+  });
+
+  it("count toward what's usual by this time of day up to that time", () => {
+    const now = at(2026, 12, 2, 15); // 3pm
+    expect(usualByTimeOfDay([span(at(2026, 12, 1, 14), at(2026, 12, 1, 16), 4)], 1, now)).toBe(2);
+  });
+
+  it("count toward a limit for the part within its window", () => {
+    const limit: Limit = { value: 3, window: 24, unit: "hour" };
+    const now = at(2026, 12, 2, 18);
+    // Yesterday 4pm to 8pm, so the last 2 of its 4 hours are within the past 24.
+    expect(limitStatus([span(at(2026, 12, 1, 16), at(2026, 12, 1, 20), 4), ev(at(2026, 12, 2, 9))], limit, now)).toEqual({ total: 3, limit: 3, state: "at" });
+  });
+
+  it("drain out of a limit's window steadily", () => {
+    const limit: Limit = { value: 2, window: 24, unit: "hour" };
+    const now = at(2026, 12, 2, 18);
+    // 4 spread over 8am to noon, and 1 at 9am.
+    const events = [span(at(2026, 12, 2, 8), at(2026, 12, 2, 12), 4), ev(at(2026, 12, 2, 9))].sort((a, b) => a.ts - b.ts);
+    // 8am-9am drains 1, 9am drops 1, 9am-10am drains 1 more.
+    const room = whenTotalAtMost(events, limit, now, 2)!;
+    expect(Math.abs(room - at(2026, 12, 3, 10))).toBeLessThanOrEqual(1);
+    expect(limitStatus(events, limit, room)!.total).toBeLessThanOrEqual(2);
+    expect(limitStatus(events, limit, room - 60_000)!.total).toBeGreaterThan(2);
+    expect(whenTotalAtMost(events, limit, now, 0)).toBe(at(2026, 12, 3, 12));
+    // Partway through draining already.
+    const later = at(2026, 12, 3, 8) + HOUR / 2;
+    expect(Math.abs(whenTotalAtMost(events, limit, later, 3)! - (at(2026, 12, 3, 9) + 1))).toBeLessThanOrEqual(1);
+    expect(limitMilestones(events, { ...limit, value: 4 }, now, 1).map((m) => m.label)).toEqual(["Room for 1", "Half reset", "Full reset"]);
   });
 });

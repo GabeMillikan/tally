@@ -1,11 +1,12 @@
 import { useMemo, useState } from "preact/hooks";
 import { Chart, type ChartPoint } from "./chart";
-import type { Limit, Tracker, UsageEvent } from "./model";
+import { isSpan, type Limit, type Tracker, type UsageEvent } from "./model";
 import { deleteEvent, eventsFor, logEvent, trackers, type WithId } from "./store";
 import {
   addUnits,
   bucketize,
   daysBetween,
+  firstMoment,
   formatAmount,
   fromDateInput,
   hourOfDay,
@@ -25,12 +26,13 @@ import {
   LimitMeter,
   LimitTimers,
   TopBar,
+  announceEntry,
   formatDate,
+  formatEntryTime,
   formatTime,
   goBack,
   navigate,
   now,
-  showToast,
   timeAgo,
   useWakeAt,
   windowLabel,
@@ -127,18 +129,7 @@ function LogTab({ tracker, events }: { tracker: WithId<Tracker>; events: UsageEv
     const after = limitStatus(current, tracker.limit, ts, logged);
     const crossed = after?.state === "over" && before?.state !== "over" ? after : null;
     const id = await logEvent(tracker.id, logged, ts);
-    const undo = { label: "Undo", run: () => void deleteEvent(id) };
-    if (crossed) {
-      navigator.vibrate?.([60, 80, 60]);
-      showToast(`Over your limit: ${formatAmount(crossed.total)} of ${formatAmount(crossed.limit)} in the ${windowLabel(tracker.limit!).toLowerCase()}`, {
-        tone: "danger",
-        action: undo,
-        ms: 8000,
-      });
-    } else {
-      navigator.vibrate?.(20);
-      showToast(`Logged ${formatAmount(logged)}`, { action: undo });
-    }
+    announceEntry(`Logged ${formatAmount(logged)}`, crossed, tracker.limit, () => void deleteEvent(id));
   }
 
   return (
@@ -180,9 +171,20 @@ function LogTab({ tracker, events }: { tracker: WithId<Tracker>; events: UsageEv
         ))}
       </div>
 
-      <button class={`btn primary block log-btn ${wouldCross ? "over" : ""}`} onClick={log} disabled={!valid}>
-        Log {valid ? formatAmount(amount) : ""}
-      </button>
+      <div class="log-actions">
+        {/* For an earlier time, or an amount spread over a period. Takes the amount typed so far. */}
+        <button
+          class="btn log-custom"
+          onClick={() => navigate(`/t/${tracker.id}/custom${!fresh && valid ? `/${encodeURIComponent(entry)}` : ""}`)}
+          aria-label="Custom log: at an earlier time, or spread over a period"
+        >
+          <Icon name="clock" />
+          Custom
+        </button>
+        <button class={`btn primary block log-btn ${wouldCross ? "over" : ""}`} onClick={log} disabled={!valid}>
+          Log {valid ? formatAmount(amount) : ""}
+        </button>
+      </div>
     </main>
   );
 }
@@ -209,7 +211,7 @@ const HOURLY_COUNT = 24;
 function TrendsTab({ tracker, events }: { tracker: WithId<Tracker>; events: UsageEvent[] }) {
   const [view, setView] = useState<View>("day");
   const nowMs = now.value;
-  const dataStart = Math.min(tracker.createdAt, events[0]?.ts ?? Infinity);
+  const dataStart = Math.min(tracker.createdAt, firstMoment(events));
 
   const data = useMemo(() => {
     if (view === "timeOfDay") {
@@ -446,8 +448,13 @@ function HistoryTab({ events }: { events: WithId<UsageEvent>[] }) {
           </div>
           <div class="entries">
             {day.entries.map((e) => (
-              <button key={e.id} class="entry" onClick={() => navigate(`/t/${e.trackerId}/entry/${e.id}`)} aria-label={`Edit ${formatAmount(e.amount)} at ${formatTime(e.ts)}`}>
-                <span class="time">{formatTime(e.ts)}</span>
+              <button
+                key={e.id}
+                class="entry"
+                onClick={() => navigate(`/t/${e.trackerId}/entry/${e.id}`)}
+                aria-label={`Edit ${formatAmount(e.amount)}${isSpan(e) ? "," : " at"} ${formatEntryTime(e)}`}
+              >
+                <span class="time">{formatEntryTime(e)}</span>
                 <span class="amt">{formatAmount(e.amount)}</span>
                 <Icon name="edit" />
               </button>
