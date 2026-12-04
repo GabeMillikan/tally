@@ -5,6 +5,7 @@ import { deleteEvent, eventsFor, logEvent, trackers, type WithId } from "./store
 import {
   addUnits,
   bucketize,
+  bucketizeEvery,
   daysBetween,
   firstMoment,
   formatAmount,
@@ -193,23 +194,32 @@ function LogTab({ tracker, events }: { tracker: WithId<Tracker>; events: UsageEv
 // ---------------------------------------------------------------------------------------------
 // Trends
 
-type Range = "1D" | "1W" | "1M" | "3M" | "6M" | "1Y";
-type Grouping = Unit | "timeOfDay";
+type Range = "1H" | "1D" | "1W" | "1M" | "3M" | "6M" | "1Y";
+/** What each column covers: a number of minutes, or a calendar unit. */
+type Grouping = "1m" | "5m" | "15m" | Unit;
 
-const RANGES: Range[] = ["1D", "1W", "1M", "3M", "6M", "1Y"];
-const RANGE_NAMES: Record<Range, string> = { "1D": "Last day", "1W": "Last week", "1M": "Last month", "3M": "Last 3 months", "6M": "Last 6 months", "1Y": "Last year" };
-/** Days each range looks back over (for the time-of-day chart). */
-const RANGE_DAYS: Record<Range, number> = { "1D": 1, "1W": 7, "1M": 30, "3M": 91, "6M": 182, "1Y": 365 };
+const RANGES: Range[] = ["1H", "1D", "1W", "1M", "3M", "6M", "1Y"];
+const RANGE_NAMES: Record<Range, string> = {
+  "1H": "Last hour",
+  "1D": "Last day",
+  "1W": "Last week",
+  "1M": "Last month",
+  "3M": "Last 3 months",
+  "6M": "Last 6 months",
+  "1Y": "Last year",
+};
 
-const GROUPINGS: Grouping[] = ["hour", "day", "week", "month", "timeOfDay"];
-const GROUPING_LABELS: Record<Grouping, string> = { hour: "Hour", day: "Day", week: "Week", month: "Month", timeOfDay: "Time of day" };
+const GROUPING_LABELS: Record<Grouping, string> = { "1m": "Minute", "5m": "5 min", "15m": "15 min", hour: "Hour", day: "Day", week: "Week", month: "Month" };
+const GROUPING_NAMES: Record<Grouping, string> = { "1m": "Per minute", "5m": "Per 5 minutes", "15m": "Per 15 minutes", hour: "Per hour", day: "Per day", week: "Per week", month: "Per month" };
+const MINUTES: Partial<Record<Grouping, number>> = { "1m": 1, "5m": 5, "15m": 15 };
 
 /**
- * Columns for each range grouped by each unit, ending with the current one. Combinations left out
- * would be too many columns to read (days over a year) or too few to be worth a chart.
+ * The groupings each range offers, finest first, with how many columns each makes (ending with the
+ * current one). Each is enough columns to show a shape and few enough to read on a phone.
  */
-const COLUMNS: Record<Range, Partial<Record<Unit, number>>> = {
-  "1D": { hour: 24 },
+const COLUMNS: Record<Range, Partial<Record<Grouping, number>>> = {
+  "1H": { "1m": 60, "5m": 12 },
+  "1D": { "15m": 96, hour: 24 },
   "1W": { hour: 168, day: 7 },
   "1M": { day: 30, week: 5 },
   "3M": { day: 91, week: 13, month: 3 },
@@ -217,18 +227,8 @@ const COLUMNS: Record<Range, Partial<Record<Unit, number>>> = {
   "1Y": { week: 52, month: 12 },
 };
 
-/** What each range is grouped by when it's picked with a grouping that doesn't fit it. */
-const DEFAULT_GROUPING: Record<Range, Unit> = { "1D": "hour", "1W": "day", "1M": "day", "3M": "week", "6M": "week", "1Y": "month" };
-
-function fits(range: Range, grouping: Grouping): boolean {
-  return grouping === "timeOfDay" || COLUMNS[range][grouping] !== undefined;
-}
-
-/** The range nearest `from` that `grouping` fits. */
-function nearestRange(from: Range, grouping: Grouping): Range {
-  const i = RANGES.indexOf(from);
-  return [...RANGES].sort((a, b) => Math.abs(RANGES.indexOf(a) - i) - Math.abs(RANGES.indexOf(b) - i)).find((r) => fits(r, grouping))!;
-}
+/** What a range is grouped by when it's picked and the current grouping isn't one it offers. */
+const DEFAULT_GROUPING: Record<Range, Grouping> = { "1H": "1m", "1D": "hour", "1W": "day", "1M": "day", "3M": "week", "6M": "week", "1Y": "month" };
 
 /** Periods in the rolling average and the tiles' comparison, per unit. */
 const AVG_WINDOW: Record<Exclude<Unit, "hour">, number> = { day: 7, week: 4, month: 3 };
@@ -241,6 +241,8 @@ function labelEvery(unit: Exclude<Unit, "hour">, count: number): number {
   return steps.find((s) => Math.ceil(count / s) <= 7) ?? steps[steps.length - 1];
 }
 
+const MINUTE_MS = 60_000;
+
 /** Days of history behind what's "usual" on the hourly chart. */
 const HOUR_DAYS = 30;
 
@@ -249,32 +251,39 @@ function TrendsTab({ tracker, events }: { tracker: WithId<Tracker>; events: Usag
   const [grouping, setGrouping] = useState<Grouping>("day");
   const pickRange = (r: Range) => {
     setRange(r);
-    if (!fits(r, grouping)) setGrouping(DEFAULT_GROUPING[r]);
-  };
-  const pickGrouping = (g: Grouping) => {
-    setGrouping(g);
-    if (!fits(range, g)) setRange(nearestRange(range, g));
+    if (COLUMNS[r][grouping] === undefined) setGrouping(DEFAULT_GROUPING[r]);
   };
   const nowMs = now.value;
   const dataStart = Math.min(tracker.createdAt, firstMoment(events));
 
   const data = useMemo(() => {
-    if (grouping === "timeOfDay") {
-      const days = Math.max(1, Math.min(RANGE_DAYS[range], daysBetween(dataStart, nowMs) + 1));
-      const hours = hourOfDay(events, days, nowMs);
-      const points: ChartPoint[] = hours.map((total, h) => {
-        const date = new Date(2000, 0, 1, h);
-        return { label: hourLabel(date), title: hourRange(date), total: roundAmount(total / days), avg: null, limit: null };
+    const todayStart = startOf("day", nowMs).getTime();
+    // "Usual" goes by the full days before today, back to when the tracker started, so today isn't compared with itself.
+    const days = Math.min(HOUR_DAYS, daysBetween(dataStart, nowMs));
+    const intraday = () => ({ days, today: sumSince(events, todayStart), usual: usualByTimeOfDay(events, days, nowMs) });
+
+    const minutes = MINUTES[grouping];
+    if (minutes) {
+      const count = COLUMNS[range][grouping]!;
+      const points: ChartPoint[] = bucketizeEvery(events, minutes * MINUTE_MS, count, nowMs).map((b) => {
+        const h = b.start.getHours();
+        const m = b.start.getMinutes();
+        // Within the hour, every quarter hour; over a day, every 6 hours with the day's name at midnight.
+        const label = count <= 60 ? (m % 15 ? "" : minuteLabel(b.start)) : m || h % 6 ? "" : h === 0 ? formatDate(b.start, { weekday: "short" }) : hourLabel(b.start);
+        const end = new Date(b.start.getTime() + minutes * MINUTE_MS);
+        return {
+          label,
+          title: `${dayName(b.start, nowMs)}, ${formatTime(b.start.getTime())}${minutes > 1 ? ` – ${formatTime(end.getTime())}` : ""}`,
+          total: roundAmount(b.total),
+          avg: null,
+          limit: null,
+        };
       });
-      const peak = hours.indexOf(Math.max(...hours));
-      return { kind: "timeOfDay" as const, points, days, peakIndex: peak, peak: hours[peak] > 0 ? points[peak].title : null };
+      return { kind: "hour" as const, points, ...intraday() };
     }
 
     if (grouping === "hour") {
       const count = COLUMNS[range].hour!;
-      const todayStart = startOf("day", nowMs).getTime();
-      // "Usual" goes by the full days before today, back to when the tracker started, so today isn't compared with itself.
-      const days = Math.min(HOUR_DAYS, daysBetween(dataStart, nowMs));
       const usual = days > 0 ? hourOfDay(events, days, todayStart - 1) : null;
       const limit = chartLimit(tracker.limit, "hour");
       const points: ChartPoint[] = bucketize(events, "hour", count, nowMs).map((b) => {
@@ -289,10 +298,10 @@ function TrendsTab({ tracker, events }: { tracker: WithId<Tracker>; events: Usag
           limit: limit && addUnits("hour", b.start, 1).getTime() > limitSince(limit) ? limit.value : null,
         };
       });
-      return { kind: "hour" as const, points, days, today: sumSince(events, todayStart), usual: usualByTimeOfDay(events, days, nowMs) };
+      return { kind: "hour" as const, points, ...intraday() };
     }
 
-    const unit = grouping;
+    const unit = grouping as Exclude<Unit, "hour">; // The finer groupings returned above.
     const count = COLUMNS[range][unit]!;
     const window = AVG_WINDOW[unit];
     const config = { window, per: unit, avgLabel: `${window}-${unit} avg`, labelEvery: labelEvery(unit, count) };
@@ -340,18 +349,9 @@ function TrendsTab({ tracker, events }: { tracker: WithId<Tracker>; events: Usag
         <span class="trend-control-label" id="trend-grouping">
           Per
         </span>
-        <div class="chips" role="group" aria-labelledby="trend-grouping">
-          {GROUPINGS.map((g) => (
-            <button
-              key={g}
-              type="button"
-              aria-pressed={grouping === g}
-              onClick={(e) => {
-                pickGrouping(g);
-                // The chips scroll sideways on narrow screens: bring a partly hidden one fully into view.
-                e.currentTarget.scrollIntoView({ block: "nearest", inline: "nearest" });
-              }}
-            >
+        <div class="segmented" role="group" aria-labelledby="trend-grouping">
+          {(Object.keys(COLUMNS[range]) as Grouping[]).map((g) => (
+            <button key={g} type="button" aria-pressed={grouping === g} aria-label={GROUPING_NAMES[g]} onClick={() => setGrouping(g)}>
               {GROUPING_LABELS[g]}
             </button>
           ))}
@@ -390,27 +390,8 @@ function TrendsTab({ tracker, events }: { tracker: WithId<Tracker>; events: Usag
           </div>
         </div>
       )}
-      {data.kind === "timeOfDay" && (
-        <div class="tiles">
-          <div class="tile">
-            <span class="label">Busiest hour</span>
-            <span class="value text">
-              {data.peak ?? "–"}
-            </span>
-          </div>
-          <div class="tile">
-            <span class="label">Based on</span>
-            <span class="value text">
-              Last {data.days} {data.days === 1 ? "day" : "days"}
-            </span>
-          </div>
-        </div>
-      )}
-
       <div class="card">
-        {data.kind === "timeOfDay" ? (
-          <Chart key={chartKey} points={data.points} totalLabel="Avg per day" labelEvery={6} labelFromStart initialSelected={data.peakIndex} />
-        ) : data.kind === "hour" ? (
+        {data.kind === "hour" ? (
           <Chart key={chartKey} points={data.points} totalLabel="Total" avgLabel="Usual" labelEvery={1} />
         ) : (
           <Chart key={chartKey} points={data.points} totalLabel="Total" avgLabel={data.config.avgLabel} labelEvery={data.config.labelEvery} />
@@ -436,6 +417,11 @@ function chartLimit(limit: Limit | undefined, unit: Unit): Limit | undefined {
 /** "6am" (or "06" in 24-hour locales), for an axis. */
 function hourLabel(date: Date): string {
   return date.toLocaleTimeString(undefined, { hour: "numeric" }).replace(/\s/g, "").toLowerCase();
+}
+
+/** "3:15pm" (or "15:15" in 24-hour locales), for an axis. */
+function minuteLabel(date: Date): string {
+  return date.toLocaleTimeString(undefined, { hour: "numeric", minute: "2-digit" }).replace(/\s/g, "").toLowerCase();
 }
 
 /** "3 PM – 4 PM". */

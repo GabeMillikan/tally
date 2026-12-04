@@ -3,6 +3,7 @@ import type { UsageEvent } from "../src/client/model";
 import {
   amountWithin,
   bucketize,
+  bucketizeEvery,
   daysBetween,
   firstMoment,
   formatAmount,
@@ -33,6 +34,22 @@ describe("startOf", () => {
     expect(toDateInput(startOf("week", at(2026, 11, 30)))).toBe("2026-11-30"); // Monday
     expect(toDateInput(startOf("week", at(2026, 12, 6)))).toBe("2026-11-30"); // Sunday
     expect(toDateInput(startOf("month", at(2026, 12, 6)))).toBe("2026-12-01");
+  });
+});
+
+describe("bucketizeEvery", () => {
+  const MIN = 60_000;
+  it("sums into clock-aligned buckets ending with the current one, splitting spans", () => {
+    const now = at(2026, 11, 30, 18) + 12 * MIN; // 6:12 PM
+    const events = [
+      ev(at(2026, 11, 30, 17) + 59 * MIN, 9), // Before the first bucket.
+      ev(at(2026, 11, 30, 18) + 1 * MIN), // 6:01
+      span(at(2026, 11, 30, 18) + 3 * MIN, at(2026, 11, 30, 18) + 7 * MIN, 4), // 6:03-6:07: 2 + 2
+      ev(at(2026, 11, 30, 18) + 11 * MIN, 0.5), // 6:11
+    ];
+    const buckets = bucketizeEvery(events, 5 * MIN, 3, now);
+    expect(buckets.map((b) => toDateTimeInput(b.start))).toEqual(["2026-11-30T18:00", "2026-11-30T18:05", "2026-11-30T18:10"]);
+    expect(buckets.map((b) => b.total)).toEqual([3, 2, 0.5]);
   });
 });
 

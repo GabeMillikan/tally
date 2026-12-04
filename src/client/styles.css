@@ -861,13 +861,6 @@ p {
   color: var(--text-2);
 }
 
-/* Scrolls within its column, not out to the screen's edges. */
-.trend-controls .chips {
-  margin: 0;
-  padding: 0;
-  scroll-padding: 0;
-}
-
 .trend-controls .segmented button {
   min-width: 0;
   padding: 0;

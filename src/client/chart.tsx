@@ -18,11 +18,8 @@ interface Props {
   points: ChartPoint[];
   totalLabel: string;
   avgLabel?: string;
-  /** Show an axis label every `labelEvery` columns, counted back from the last (or from the first). */
+  /** Show an axis label every `labelEvery` columns, counted back from the last. */
   labelEvery: number;
-  labelFromStart?: boolean;
-  /** Column selected initially (defaults to the last). */
-  initialSelected?: number;
 }
 
 const HEIGHT = 200;
@@ -33,10 +30,10 @@ const PAD = { top: 12, right: 6, bottom: 22, left: 34 };
  */
 const MIN_TOP = 0.003;
 
-export function Chart({ points, totalLabel, avgLabel, labelEvery, labelFromStart, initialSelected }: Props) {
+export function Chart({ points, totalLabel, avgLabel, labelEvery }: Props) {
   const ref = useRef<HTMLDivElement>(null);
   const [width, setWidth] = useState(320);
-  const [selected, setSelected] = useState(initialSelected ?? points.length - 1);
+  const [selected, setSelected] = useState(points.length - 1);
 
   useLayoutEffect(() => {
     const el = ref.current!;
@@ -45,7 +42,7 @@ export function Chart({ points, totalLabel, avgLabel, labelEvery, labelFromStart
     observer.observe(el);
     return () => observer.disconnect();
   }, []);
-  useEffect(() => setSelected(initialSelected ?? points.length - 1), [points.length, labelEvery, initialSelected]);
+  useEffect(() => setSelected(points.length - 1), [points.length, labelEvery]);
 
   const hasAvg = points.some((p) => p.avg !== null);
   const hasLimit = points.some((p) => p.limit !== null);
@@ -119,7 +116,7 @@ export function Chart({ points, totalLabel, avgLabel, labelEvery, labelFromStart
             <circle cx={x(lastAvg)} cy={y(points[lastAvg].avg!)} r="4" fill="var(--series-2)" stroke="var(--surface)" stroke-width="2" />
           )}
           {points.map((p, i) =>
-            p.label && (labelFromStart ? i : points.length - 1 - i) % labelEvery === 0 ? (
+            p.label && (points.length - 1 - i) % labelEvery === 0 ? (
               <text key={i} x={x(i)} y={HEIGHT - 6} text-anchor="middle">
                 {p.label}
               </text>

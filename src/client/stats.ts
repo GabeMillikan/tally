@@ -129,6 +129,32 @@ export function bucketize(events: UsageEvent[], unit: Unit, count: number, now: 
 }
 
 /**
+ * Totals per fixed-length bucket (e.g. 5 minutes) for the `count` buckets ending with the one
+ * containing `now`. Buckets line up with the clock: every time zone's offset is a whole number of
+ * 15 minutes, so for lengths that divide 15 minutes, a multiple since the epoch is one locally too.
+ * `events` must be sorted by ts.
+ */
+export function bucketizeEvery(events: UsageEvent[], stepMs: number, count: number, now: number): Bucket[] {
+  const first = Math.floor(now / stepMs) * stepMs - (count - 1) * stepMs;
+  const end = first + count * stepMs;
+  const buckets: Bucket[] = [];
+  for (let i = 0; i < count; i++) buckets.push({ start: new Date(first + i * stepMs), total: 0 });
+  const index = (ts: number) => Math.floor((ts - first) / stepMs);
+  for (let i = events.length - 1; i >= 0 && events[i].ts >= first; i--) {
+    const event = events[i];
+    if (!isSpan(event)) {
+      if (event.ts < end) buckets[index(event.ts)].total += event.amount;
+      continue;
+    }
+    for (let b = Math.max(0, index(event.start)); b <= Math.min(count - 1, index(event.ts)); b++) {
+      const from = first + b * stepMs;
+      buckets[b].total += amountWithin(event, from, from + stepMs);
+    }
+  }
+  return buckets;
+}
+
+/**
  * Trailing mean over up to `window` values. Data is assumed to start at index `dataStart`: earlier
  * entries are null, and the window only reaches back to `dataStart` (so a new tracker's average
  * isn't dragged down by days before it existed).
