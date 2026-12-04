@@ -948,11 +948,11 @@ p {
   font-weight: 600;
 }
 
-.delta.down {
+.delta.good {
   color: var(--good-text);
 }
 
-.delta.up {
+.delta.bad {
   color: var(--critical-text);
 }
 
@@ -1021,6 +1021,12 @@ p {
   width: 16px;
   height: 0;
   border-top: 2px dashed var(--critical);
+}
+
+.key-goal {
+  width: 16px;
+  height: 0;
+  border-top: 2px dotted var(--good);
 }
 
 .chart {

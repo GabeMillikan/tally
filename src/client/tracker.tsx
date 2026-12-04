@@ -1,6 +1,6 @@
 import { useMemo, useState } from "preact/hooks";
 import { Chart, type ChartPoint } from "./chart";
-import { isSpan, type Limit, type Tracker, type UsageEvent } from "./model";
+import { isSpan, type Rolling, type Tracker, type UsageEvent } from "./model";
 import { deleteEvent, eventsFor, logEvent, trackers, type WithId } from "./store";
 import {
   NIGHT_ENDS_HOUR,
@@ -312,6 +312,7 @@ function TrendsTab({ tracker, events }: { tracker: WithId<Tracker>; events: Usag
           total: roundAmount(b.total),
           avg: null,
           limit: null,
+          goal: null,
         };
       });
       return { kind: "hour" as const, points, ...intraday() };
@@ -320,7 +321,9 @@ function TrendsTab({ tracker, events }: { tracker: WithId<Tracker>; events: Usag
     if (grouping === "hour") {
       const count = COLUMNS[range].hour!;
       const usual = days > 0 ? hourOfDay(events, addPeriods("day", new Date(todayFrom), -days).getTime(), todayFrom) : null;
-      const limit = chartLimit(tracker.limit, "hour");
+      const limit = chartLine(tracker.limit, "hour");
+      const goal = chartLine(tracker.goal, "hour");
+      const applies = (rolling: Rolling | undefined, start: Date) => (rolling && addUnits("hour", start, 1).getTime() > since(rolling) ? rolling.value : null);
       const points: ChartPoint[] = bucketize(events, "hour", count, nowMs).map((b) => {
         const h = b.start.getHours();
         return {
@@ -329,7 +332,8 @@ function TrendsTab({ tracker, events }: { tracker: WithId<Tracker>; events: Usag
           title: `${dayName(b.start, nowMs)}, ${hourRange(b.start)}`,
           total: roundAmount(b.total),
           avg: usual ? roundAmount(usual[h] / days) : null,
-          limit: limit && addUnits("hour", b.start, 1).getTime() > limitSince(limit) ? limit.value : null,
+          limit: applies(limit, b.start),
+          goal: applies(goal, b.start),
         };
       });
       return { kind: "hour" as const, points, ...intraday() };
@@ -346,14 +350,17 @@ function TrendsTab({ tracker, events }: { tracker: WithId<Tracker>; events: Usag
       window,
       Math.max(0, startIndex),
     );
-    const limit = chartLimit(tracker.limit, unit);
+    const limit = chartLine(tracker.limit, unit);
+    const goal = chartLine(tracker.goal, unit);
+    const applies = (rolling: Rolling | undefined, start: Date) => (rolling && addPeriods(unit, start, 1).getTime() > since(rolling) ? rolling.value : null);
     const lastIndex = buckets.length - 1;
     const points: ChartPoint[] = buckets.slice(window - 1).map((b, i) => ({
       ...bucketLabels(unit, b.start),
       total: roundAmount(b.total),
       // None for the current period: it isn't over, so it would drag the average down.
       avg: i + window - 1 === lastIndex ? null : avg[i + window - 1],
-      limit: limit && addPeriods(unit, b.start, 1).getTime() > limitSince(limit) ? limit.value : null,
+      limit: applies(limit, b.start),
+      goal: applies(goal, b.start),
     }));
 
     // Compare the last `window` full periods with the `window` before them. Periods before the
@@ -364,8 +371,10 @@ function TrendsTab({ tracker, events }: { tracker: WithId<Tracker>; events: Usag
       return counted.length ? counted.reduce((s, b) => s + b.total, 0) / counted.length : null;
     };
     return { kind: "period" as const, config, points, current: average(full.slice(window)), previous: average(full.slice(0, window)) };
-  }, [range, grouping, events, nowMs, dataStart, tracker.limit]);
+  }, [range, grouping, events, nowMs, dataStart, tracker.limit, tracker.goal]);
   const chartKey = `${range}-${grouping}`;
+  // Less is better, as for cutting back, unless there's only a goal to reach. With both, neither is.
+  const better = tracker.goal ? (tracker.limit ? null : "more") : "less";
 
   return (
     <main class="content tab-content">
@@ -399,7 +408,7 @@ function TrendsTab({ tracker, events }: { tracker: WithId<Tracker>; events: Usag
               Avg per {data.config.per}, last {data.config.window} full {data.config.per}s
             </span>
             <span class="value">{data.current === null ? "–" : formatAmount(data.current)}</span>
-            {data.current !== null && data.previous !== null && <Delta current={data.current} previous={data.previous} />}
+            {data.current !== null && data.previous !== null && <Delta current={data.current} previous={data.previous} better={better} />}
           </div>
           <div class="tile">
             <span class="label">
@@ -414,7 +423,7 @@ function TrendsTab({ tracker, events }: { tracker: WithId<Tracker>; events: Usag
           <div class="tile">
             <span class="label">Today so far</span>
             <span class="value">{formatAmount(data.today)}</span>
-            {data.usual !== null && <Delta current={data.today} previous={data.usual} />}
+            {data.usual !== null && <Delta current={data.today} previous={data.usual} better={better} />}
             {data.todayNote && <span class="note">{data.todayNote}</span>}
           </div>
           <div class="tile">
@@ -437,15 +446,16 @@ function TrendsTab({ tracker, events }: { tracker: WithId<Tracker>; events: Usag
 }
 
 /**
- * The limit to draw on a chart, when its window is exactly one of the chart's columns (1 hour on the
- * hourly chart, 24 hours on the daily one, 7 days on the weekly one). Staying under a rolling limit
- * keeps every column under it too, so the line is a fair comparison; other windows don't map onto
- * columns, so draw nothing.
+ * The limit or goal to draw on a chart, when its window is exactly one of the chart's columns (1 hour
+ * on the hourly chart, 24 hours on the daily one, 7 days on the weekly one). Staying under a rolling
+ * limit keeps every column under it too, and a goal that was met as a column ended puts that column
+ * on or over it, so the line is a fair comparison; other windows don't map onto columns, so draw
+ * nothing.
  */
-function chartLimit(limit: Limit | undefined, unit: Unit): Limit | undefined {
-  if (!limit) return undefined;
-  const hours = windowMs(limit) / 3_600_000;
-  if ((unit === "hour" && hours === 1) || (unit === "day" && hours === 24) || (unit === "week" && hours === 168)) return limit;
+function chartLine(rolling: Rolling | undefined, unit: Unit): Rolling | undefined {
+  if (!rolling) return undefined;
+  const hours = windowMs(rolling) / 3_600_000;
+  if ((unit === "hour" && hours === 1) || (unit === "day" && hours === 24) || (unit === "week" && hours === 168)) return rolling;
   return undefined;
 }
 
@@ -488,17 +498,20 @@ function dayStartNote(nowMs: number): string | null {
   return `Since ${formatDate(new Date(from), { weekday: "short" })} ${formatTime(from)}`;
 }
 
-/** When a limit took effect (so charts don't draw it over earlier history). */
-function limitSince(limit: Limit): number {
-  return limit.since ? fromDateInput(limit.since).getTime() : -Infinity;
+/** When a limit or goal took effect (so charts don't draw it over earlier history). */
+function since(rolling: Rolling): number {
+  return rolling.since ? fromDateInput(rolling.since).getTime() : -Infinity;
 }
 
-function Delta({ current, previous }: { current: number; previous: number }) {
+/** The change from `previous`, in green if it's for the `better` and red if not (or plain, with no better). */
+function Delta({ current, previous, better }: { current: number; previous: number; better: "less" | "more" | null }) {
   if (previous === 0) return <span class="delta muted">{current === 0 ? "No change" : "Up from 0"}</span>;
   const change = (current - previous) / previous;
   if (Math.abs(change) < 0.005) return <span class="delta muted">No change</span>;
   const pct = `${Math.round(Math.abs(change) * 100)}%`;
-  return change < 0 ? <span class="delta down">↓ {pct} less</span> : <span class="delta up">↑ {pct} more</span>;
+  const direction = change < 0 ? "less" : "more";
+  const tone = better === null ? "" : direction === better ? "good" : "bad";
+  return <span class={`delta ${tone}`}>{change < 0 ? `↓ ${pct} less` : `↑ ${pct} more`}</span>;
 }
 
 function bucketLabels(unit: Unit, start: Date): { label: string; title: string } {

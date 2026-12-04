@@ -1,5 +1,5 @@
-// SVG column chart: totals as bars, an optional rolling-average line, and an optional limit line
-// (only over the columns where the limit applied). Tap or arrow-key a column to read its values.
+// SVG column chart: totals as bars, an optional rolling-average line, and optional limit and goal
+// lines (only over the columns where each applied). Tap or arrow-key a column to read its values.
 
 import { useEffect, useLayoutEffect, useRef, useState } from "preact/hooks";
 import { formatAmount } from "./stats";
@@ -12,6 +12,7 @@ export interface ChartPoint {
   total: number;
   avg: number | null;
   limit: number | null;
+  goal: number | null;
 }
 
 interface Props {
@@ -46,7 +47,8 @@ export function Chart({ points, totalLabel, avgLabel, labelEvery }: Props) {
 
   const hasAvg = points.some((p) => p.avg !== null);
   const hasLimit = points.some((p) => p.limit !== null);
-  const peak = Math.max(0, ...points.map((p) => Math.max(p.total, p.avg ?? 0, p.limit ?? 0)));
+  const hasGoal = points.some((p) => p.goal !== null);
+  const peak = Math.max(0, ...points.map((p) => Math.max(p.total, p.avg ?? 0, p.limit ?? 0, p.goal ?? 0)));
   const ticks = niceTicks(peak === 0 ? 1 : Math.max(MIN_TOP, peak));
   const top = ticks[ticks.length - 1];
 
@@ -61,6 +63,7 @@ export function Chart({ points, totalLabel, avgLabel, labelEvery }: Props) {
 
   const avgPath = linePath(points.map((p, i) => (p.avg === null ? null : [x(i), y(p.avg)])));
   const limitPath = stepPath(points.map((p) => p.limit), (i) => PAD.left + slot * i, y);
+  const goalPath = stepPath(points.map((p) => p.goal), (i) => PAD.left + slot * i, y);
   const lastAvg = [...points.keys()].reverse().find((i) => points[i].avg !== null);
 
   const point = points[Math.min(selected, points.length - 1)];
@@ -81,6 +84,11 @@ export function Chart({ points, totalLabel, avgLabel, labelEvery }: Props) {
         {point?.limit !== null && point?.limit !== undefined && (
           <span>
             Limit <b>{formatAmount(point.limit)}</b>
+          </span>
+        )}
+        {point?.goal !== null && point?.goal !== undefined && (
+          <span>
+            Goal <b>{formatAmount(point.goal)}</b>
           </span>
         )}
       </div>
@@ -111,6 +119,8 @@ export function Chart({ points, totalLabel, avgLabel, labelEvery }: Props) {
             p.total > 0 ? <path key={i} d={columnPath(x(i) - barW / 2, baseline, barW, baseline - y(p.total))} fill="var(--accent)" /> : null,
           )}
           {limitPath && <path d={limitPath} fill="none" stroke="var(--critical)" stroke-width="1.5" stroke-dasharray="5 4" />}
+          {/* Dotted, not dashed, so it's told from the limit by more than its color. */}
+          {goalPath && <path d={goalPath} fill="none" stroke="var(--good)" stroke-width="2" stroke-dasharray="0 4" stroke-linecap="round" />}
           {avgPath && <path d={avgPath} fill="none" stroke="var(--series-2)" stroke-width="2" stroke-linejoin="round" stroke-linecap="round" />}
           {lastAvg !== undefined && (
             <circle cx={x(lastAvg)} cy={y(points[lastAvg].avg!)} r="4" fill="var(--series-2)" stroke="var(--surface)" stroke-width="2" />
@@ -139,6 +149,11 @@ export function Chart({ points, totalLabel, avgLabel, labelEvery }: Props) {
         {hasLimit && (
           <span>
             <i class="key key-limit" /> Limit
+          </span>
+        )}
+        {hasGoal && (
+          <span>
+            <i class="key key-goal" /> Goal
           </span>
         )}
       </div>
