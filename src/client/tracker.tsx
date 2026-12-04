@@ -479,6 +479,18 @@ function bucketLabels(unit: Unit, start: Date): { label: string; title: string }
 
 const DAYS_PER_PAGE = 30;
 
+/**
+ * For an entry that began after midnight but is listed under the day before (History's days run to
+ * 4am): the weekday it actually began on, e.g. "Thu". Null for any other entry, including a period
+ * that began on an earlier day, whose time already says which.
+ */
+function afterMidnight(event: UsageEvent): string | null {
+  const first = event.start ?? event.ts;
+  const listed = historyDay(event.ts).getTime();
+  if (historyDay(first).getTime() !== listed || startOf("day", first).getTime() === listed) return null;
+  return formatDate(new Date(first), { weekday: "short" });
+}
+
 function HistoryTab({ events }: { events: WithId<UsageEvent>[] }) {
   const [shownDays, setShownDays] = useState(DAYS_PER_PAGE);
   const days = useMemo(() => {
@@ -510,18 +522,25 @@ function HistoryTab({ events }: { events: WithId<UsageEvent>[] }) {
             <span>Total {formatAmount(day.total)}</span>
           </div>
           <div class="entries">
-            {day.entries.map((e) => (
-              <button
-                key={e.id}
-                class="entry"
-                onClick={() => navigate(`/t/${e.trackerId}/entry/${e.id}`)}
-                aria-label={`Edit ${formatAmount(e.amount)}${isSpan(e) ? "," : " at"} ${formatEntryTime(e, historyDay)}`}
-              >
-                <span class="time">{formatEntryTime(e, historyDay)}</span>
-                <span class="amt">{formatAmount(e.amount)}</span>
-                <Icon name="edit" />
-              </button>
-            ))}
+            {day.entries.map((e) => {
+              const nextDay = afterMidnight(e);
+              const time = formatEntryTime(e, historyDay);
+              return (
+                <button
+                  key={e.id}
+                  class="entry"
+                  onClick={() => navigate(`/t/${e.trackerId}/entry/${e.id}`)}
+                  aria-label={`Edit ${formatAmount(e.amount)}${isSpan(e) ? "," : " at"} ${nextDay ? `${nextDay} ` : ""}${time}`}
+                >
+                  <span class="time">
+                    {nextDay && <span class="next-day">{nextDay} </span>}
+                    {time}
+                  </span>
+                  <span class="amt">{formatAmount(e.amount)}</span>
+                  <Icon name="edit" />
+                </button>
+              );
+            })}
           </div>
         </section>
       ))}

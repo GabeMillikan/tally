@@ -1049,6 +1049,10 @@ p {
   font-variant-numeric: tabular-nums;
 }
 
+.entry .next-day {
+  color: var(--text-2);
+}
+
 .entry .amt {
   font-weight: 600;
 }
