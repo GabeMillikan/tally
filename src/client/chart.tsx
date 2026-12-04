@@ -27,6 +27,11 @@ interface Props {
 
 const HEIGHT = 200;
 const PAD = { top: 12, right: 6, bottom: 22, left: 34 };
+/**
+ * The lowest the axis's top goes: small amounts fill the chart, but ticks stay 0.001 apart or more,
+ * the precision amounts are shown at. (With nothing to show, the axis is 0 to 1.)
+ */
+const MIN_TOP = 0.003;
 
 export function Chart({ points, totalLabel, avgLabel, labelEvery, labelFromStart, initialSelected }: Props) {
   const ref = useRef<HTMLDivElement>(null);
@@ -44,8 +49,8 @@ export function Chart({ points, totalLabel, avgLabel, labelEvery, labelFromStart
 
   const hasAvg = points.some((p) => p.avg !== null);
   const hasLimit = points.some((p) => p.limit !== null);
-  const max = Math.max(1, ...points.map((p) => Math.max(p.total, p.avg ?? 0, p.limit ?? 0)));
-  const ticks = niceTicks(max);
+  const peak = Math.max(0, ...points.map((p) => Math.max(p.total, p.avg ?? 0, p.limit ?? 0)));
+  const ticks = niceTicks(peak === 0 ? 1 : Math.max(MIN_TOP, peak));
   const top = ticks[ticks.length - 1];
 
   const plotW = Math.max(1, width - PAD.left - PAD.right);
