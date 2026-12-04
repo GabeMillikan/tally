@@ -18,12 +18,13 @@ import {
   goalMilestones,
   goalStatus,
   hourOfDay,
+  lastLogged,
   limitMilestones,
   limitStatus,
   rollingAverage,
   roundAmount,
   startOf,
-  sumSince,
+  totalSoFar,
   usualByTimeOfDay,
   windowMs,
   type Bucket,
@@ -101,7 +102,7 @@ function LogTab({ tracker, events }: { tracker: WithId<Tracker>; events: UsageEv
   const valid = Number.isFinite(amount) && amount > 0;
 
   const nowMs = now.value;
-  const today = sumSince(events, dayStart(nowMs));
+  const today = totalSoFar(events, dayStart(nowMs), nowMs);
   const todayNote = dayStartNote(nowMs);
   const status = limitStatus(events, tracker.limit, nowMs);
   const goal = goalStatus(events, tracker.goal, nowMs);
@@ -114,7 +115,7 @@ function LogTab({ tracker, events }: { tracker: WithId<Tracker>; events: UsageEv
   const goalTimers = tracker.goal ? goalMilestones(events, tracker.goal, nowMs) : [];
   useWakeAt(milestones[0]?.at);
   useWakeAt(goalTimers[0]?.at);
-  const last = events[events.length - 1];
+  const last = lastLogged(events, nowMs);
 
   function press(key: string) {
     haptic("tap");
@@ -166,7 +167,7 @@ function LogTab({ tracker, events }: { tracker: WithId<Tracker>; events: UsageEv
               </span>
             )}
           </div>
-          <span class="muted small">{last ? `Last ${timeAgo(last.ts, nowMs)}` : "Nothing logged yet"}</span>
+          <span class="muted small">{last !== null ? `Last ${timeAgo(last, nowMs)}` : "Nothing logged yet"}</span>
         </div>
         {status && <LimitMeter status={status} label={windowLabel(tracker.limit!)} />}
         <Timers milestones={milestones} nowMs={nowMs} label="When your limit frees up" />
@@ -292,7 +293,7 @@ function TrendsTab({ tracker, events }: { tracker: WithId<Tracker>; events: Usag
     const days = Math.min(HOUR_DAYS, daysBetween(historyDay(dataStart).getTime(), historyDay(nowMs).getTime()));
     const intraday = () => ({
       days,
-      today: sumSince(events, todayFrom),
+      today: totalSoFar(events, todayFrom, nowMs),
       usual: usualByTimeOfDay(events, days, nowMs),
       todayNote: dayStartNote(nowMs),
     });

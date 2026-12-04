@@ -16,12 +16,14 @@ import {
   goalStatus,
   historyDay,
   hourOfDay,
+  lastLogged,
   limitMilestones,
   limitStatus,
   parseNumber,
   rollingAverage,
   startOf,
   sumSince,
+  totalSoFar,
   toDateInput,
   toDateTimeInput,
   usualByTimeOfDay,
@@ -465,5 +467,50 @@ describe("entries spread over a period", () => {
     const later = at(2026, 12, 3, 8) + HOUR / 2;
     expect(Math.abs(whenTotalAtMost(events, limit, later, 3)! - (at(2026, 12, 3, 9) + 1))).toBeLessThanOrEqual(1);
     expect(limitMilestones(events, { ...limit, value: 4 }, now, 1).map((m) => m.label)).toEqual(["Room for 1", "Half reset", "Full reset"]);
+  });
+});
+
+describe("entries logged ahead of time", () => {
+  const now = at(2026, 12, 2, 18);
+
+  it("count once their moment comes, and a period as it goes by", () => {
+    const events = [ev(at(2026, 12, 2, 9)), span(now - HOUR, now + HOUR, 4), ev(at(2026, 12, 2, 20))];
+    // 1 this morning, and 2 of the 4 so far.
+    expect(totalSoFar(events, dayStart(now), now)).toBe(3);
+    expect(limitStatus(events, { value: 3, window: 1, unit: "day" }, now)).toEqual({ total: 3, limit: 3, state: "at" });
+    expect(goalStatus(events, { value: 4, window: 1, unit: "day" }, now)!.state).toBe("short");
+    expect(totalSoFar(events, dayStart(now), at(2026, 12, 2, 21))).toBe(6);
+    expect(bucketize(events, "day", 1, now)[0].total).toBe(3);
+    expect(bucketizeEvery(events, 15 * 60_000, 8, now).reduce((sum, b) => sum + b.total, 0)).toBe(2);
+  });
+
+  it("don't count toward a limit or goal until then", () => {
+    const tracker: Tracker = { type: "tracker", name: "t", createdAt: 0, limit: { value: 1, window: 1, unit: "day" }, goal: { value: 1, window: 1, unit: "day" } };
+    expect(crossings(tracker, [], [], ev(now + HOUR, 5), now)).toEqual({ crossed: null, met: null });
+  });
+
+  it("are counted in when they come into the window", () => {
+    const limit: Limit = { value: 2, window: 24, unit: "hour" };
+    // 2 of 2, but another is coming in 2 hours: room for 1 once both earlier ones have gone.
+    const events = [ev(now - 20 * HOUR), ev(now - 10 * HOUR), ev(now + 2 * HOUR)];
+    expect(whenTotalAtMost(events, limit, now, 1)).toBe(now + 14 * HOUR + 1);
+    // One joining just as another leaves keeps the total where it was.
+    const swap = [ev(now - 23 * HOUR), ev(now + HOUR + 1)];
+    expect(whenTotalAtMost(swap, { ...limit, value: 1 }, now, 0)).toBe(now + 25 * HOUR + 2);
+  });
+
+  it("fill a window steadily while their period goes on", () => {
+    // 4 over the 2 hours around now: 2 within the past hour, as much coming in as going out until
+    // it ends, then draining out over the hour after.
+    const events = [span(now - HOUR, now + HOUR, 4)];
+    const half = whenTotalAtMost(events, { value: 1, window: 1, unit: "hour" }, now, 1)!;
+    expect(Math.abs(half - (now + 1.5 * HOUR))).toBeLessThanOrEqual(2);
+  });
+
+  it("aren't the last entry until they begin", () => {
+    expect(lastLogged([ev(now - HOUR), ev(now + HOUR)], now)).toBe(now - HOUR);
+    expect(lastLogged([ev(now - HOUR), span(now - 1, now + HOUR, 1)], now)).toBe(now);
+    expect(lastLogged([ev(now + HOUR)], now)).toBeNull();
+    expect(lastLogged([], now)).toBeNull();
   });
 });

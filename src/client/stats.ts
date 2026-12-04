@@ -2,6 +2,9 @@
 //
 // An entry spread over a period counts evenly across it: anything that totals a stretch of time
 // (a chart column, today, a limit's window) gets the share of its amount that falls within it.
+//
+// Entries can be logged ahead of time. Totals up to now only count what has happened by now: one at
+// a later moment once that moment comes, and one spread over a period as the period goes by.
 
 import { isSpan, type Goal, type Limit, type Rolling, type Tracker, type UsageEvent } from "./model";
 
@@ -129,24 +132,24 @@ export interface Bucket {
 
 /**
  * Totals per hour, or per day, week or month (from 4am, as periodStart), for the `count` buckets
- * ending with the one containing `now`, plus `extra` earlier buckets (so rolling averages have
- * history to work with). `events` must be sorted by ts.
+ * ending with the one containing `now` (as far as `now`), plus `extra` earlier buckets (so rolling
+ * averages have history to work with). `events` must be sorted by ts.
  */
 export function bucketize(events: UsageEvent[], unit: Unit, count: number, now: number, extra = 0): Bucket[] {
   const last = periodStart(unit, now);
   const buckets: Bucket[] = [];
   for (let i = count + extra - 1; i >= 0; i--) buckets.push({ start: addPeriods(unit, last, -i), total: 0 });
-  const end = addPeriods(unit, last, 1).getTime();
   const starts = buckets.map((bucket) => bucket.start.getTime());
   let b = 0;
   for (const event of events) {
     if (event.ts < starts[0]) continue;
     if (isSpan(event)) {
       // Split across the buckets it overlaps. (Spans don't move `b`: single entries are in order without them.)
-      for (let i = 0; i < buckets.length && starts[i] < event.ts; i++) buckets[i].total += amountWithin(event, starts[i], starts[i + 1] ?? end);
+      // The current bucket only as far as now.
+      for (let i = 0; i < buckets.length && starts[i] < event.ts; i++) buckets[i].total += amountWithin(event, starts[i], starts[i + 1] ?? now);
       continue;
     }
-    if (event.ts >= end) continue;
+    if (event.ts > now) continue; // Now is within the last bucket, so this is everything after it too.
     while (b + 1 < buckets.length && event.ts >= starts[b + 1]) b++;
     buckets[b].total += event.amount;
   }
@@ -155,25 +158,24 @@ export function bucketize(events: UsageEvent[], unit: Unit, count: number, now: 
 
 /**
  * Totals per fixed-length bucket (e.g. 5 minutes) for the `count` buckets ending with the one
- * containing `now`. Buckets line up with the clock: every time zone's offset is a whole number of
+ * containing `now` (as far as `now`). Buckets line up with the clock: every time zone's offset is a whole number of
  * 15 minutes, so for lengths that divide 15 minutes, a multiple since the epoch is one locally too.
  * `events` must be sorted by ts.
  */
 export function bucketizeEvery(events: UsageEvent[], stepMs: number, count: number, now: number): Bucket[] {
   const first = Math.floor(now / stepMs) * stepMs - (count - 1) * stepMs;
-  const end = first + count * stepMs;
   const buckets: Bucket[] = [];
   for (let i = 0; i < count; i++) buckets.push({ start: new Date(first + i * stepMs), total: 0 });
   const index = (ts: number) => Math.floor((ts - first) / stepMs);
   for (let i = events.length - 1; i >= 0 && events[i].ts >= first; i--) {
     const event = events[i];
     if (!isSpan(event)) {
-      if (event.ts < end) buckets[index(event.ts)].total += event.amount;
+      if (event.ts <= now) buckets[index(event.ts)].total += event.amount; // Now is within the last bucket.
       continue;
     }
     for (let b = Math.max(0, index(event.start)); b <= Math.min(count - 1, index(event.ts)); b++) {
       const from = first + b * stepMs;
-      buckets[b].total += amountWithin(event, from, from + stepMs);
+      buckets[b].total += amountWithin(event, from, Math.min(from + stepMs, now)); // The current bucket only as far as now.
     }
   }
   return buckets;
@@ -245,6 +247,21 @@ export interface LimitStatus {
   state: "ok" | "at" | "over";
 }
 
+/**
+ * How much of an entry has happened from `from` through `now`: all of a single entry if its moment is
+ * in that range (including one at `now` exactly), and a period's share up to `now`.
+ */
+function amountSoFar(event: UsageEvent, from: number, now: number): number {
+  return amountWithin(event, from, isSpan(event) ? now : now + 1);
+}
+
+/** Total from `from` through `now`: what has happened so far, not entries logged ahead of time. `events` must be sorted by ts. */
+export function totalSoFar(events: UsageEvent[], from: number, now: number): number {
+  let total = 0;
+  for (let i = events.length - 1; i >= 0 && events[i].ts >= from; i--) total += amountSoFar(events[i], from, now);
+  return roundAmount(total);
+}
+
 /** Total within [from, to). `events` must be sorted by ts. */
 export function sumSince(events: UsageEvent[], from: number, to = Infinity): number {
   let total = 0;
@@ -258,64 +275,87 @@ export function windowMs(rolling: Rolling): number {
   return rolling.window * (rolling.unit === "hour" ? HOUR_MS : DAY_MS);
 }
 
-/** How much of an entry counts toward a limit's or goal's rolling window ending `now`. */
+/** How much of an entry counts toward a limit's or goal's rolling window ending `now`, so far. */
 export function amountInWindow(event: UsageEvent, rolling: Rolling, now: number): number {
-  return amountWithin(event, now - windowMs(rolling), Infinity);
+  return amountSoFar(event, now - windowMs(rolling), now);
 }
 
 /** Compares the total within the limit's rolling window (plus a `pending` amount) to the limit. */
 export function limitStatus(events: UsageEvent[], limit: Limit | undefined, now: number, pending = 0): LimitStatus | null {
   if (!limit) return null;
-  const total = roundAmount(sumSince(events, now - windowMs(limit)) + pending);
+  const total = roundAmount(totalSoFar(events, now - windowMs(limit), now) + pending);
   const state = total > limit.value ? "over" : total === limit.value && limit.value > 0 ? "at" : "ok";
   return { total, limit: limit.value, state };
 }
 
 /**
  * When the total within a rolling window will be `target` or less, if nothing more is logged: `now`
- * if it already is, otherwise the moment enough has aged out of the window. Null if it never will
- * (a negative target). `events` must be sorted by ts.
+ * if it already is, otherwise the first moment it gets there as entries age out of the window (and
+ * any logged ahead of time come into it). Null if it never will (a negative target). `events` must
+ * be sorted by ts.
  */
 export function whenTotalAtMost(events: UsageEvent[], rolling: Rolling, now: number, target: number): number | null {
   target = roundAmount(target);
   if (target < 0) return null;
   const span = windowMs(rolling);
   const from = now - span;
-  // As the window moves on, a single entry drops out all at once, 1ms after it's `span` old (the
-  // window includes its start). One spread over a period drains out steadily, from when its start
-  // leaves the window until its end does. So the total falls in steps and straight slopes.
-  const changes: { at: number; drop: number; rate: number }[] = [];
-  let total = 0;
-  let rate = 0; // Amount leaving the window per ms.
+  let total = totalSoFar(events, from, now);
+  if (total <= target) return now;
+
+  // As the window moves on, a single entry joins it at its moment and drops out all at once, 1ms
+  // after it's `span` old (the window includes its start). One spread over a period fills in
+  // steadily until it ends, and drains out steadily from when its start leaves the window until its
+  // end does. So the total moves in steps and straight slopes.
+  const changes: { at: number; step: number; rate: number }[] = [];
+  let rate = 0; // Net amount leaving the window per ms: below 0 while more comes in than goes.
   for (let i = events.length - 1; i >= 0 && events[i].ts >= from; i--) {
     const event = events[i];
     if (!isSpan(event)) {
-      total += event.amount;
-      changes.push({ at: event.ts + span + 1, drop: event.amount, rate: 0 });
+      if (event.ts > now) changes.push({ at: event.ts, step: event.amount, rate: 0 });
+      changes.push({ at: event.ts + span + 1, step: -event.amount, rate: 0 });
       continue;
     }
-    const inWindow = amountWithin(event, from, Infinity);
-    if (inWindow <= 0) continue;
-    total += inWindow;
     const r = event.amount / (event.ts - event.start);
-    if (event.start + span > now) changes.push({ at: event.start + span, drop: 0, rate: r });
-    else rate += r; // Already draining.
-    changes.push({ at: event.ts + span, drop: 0, rate: -r });
+    if (event.ts > now) {
+      if (event.start > now) changes.push({ at: event.start, step: 0, rate: -r });
+      else rate -= r; // Filling now.
+      changes.push({ at: event.ts, step: 0, rate: r });
+    }
+    if (event.start + span > now) changes.push({ at: event.start + span, step: 0, rate: r });
+    else rate += r; // Draining now.
+    changes.push({ at: event.ts + span, step: 0, rate: -r });
   }
-  if (roundAmount(total) <= target) return now;
 
   changes.sort((a, b) => a.at - b.at);
   let t = now;
-  for (const change of changes) {
-    // Draining steadily until this change: does it reach the target first?
-    if (rate > 0 && roundAmount(total - rate * (change.at - t)) <= target) return Math.min(change.at, Math.ceil(t + (total - target) / rate));
-    total -= rate * (change.at - t);
-    t = change.at;
-    total -= change.drop;
-    rate += change.rate;
+  for (let i = 0; i < changes.length; ) {
+    const at = changes[i].at;
+    // Moving steadily until the next change: does it get down to the target first?
+    if (rate > 0 && roundAmount(total - rate * (at - t)) <= target) return Math.min(at, Math.ceil(t + (total - target) / rate));
+    total -= rate * (at - t);
+    t = at;
+    // Everything at this moment together, since one entry can join just as another leaves.
+    for (; i < changes.length && changes[i].at === at; i++) {
+      total += changes[i].step;
+      rate += changes[i].rate;
+    }
     if (roundAmount(total) <= target) return t;
   }
   return t; // Everything has left the window by the last change.
+}
+
+/**
+ * When the latest entry to have happened by `now` was: when it ended, or `now` for one spread over a
+ * period that's still going on. Entries logged ahead of time don't count until they begin. Null with
+ * none. `events` must be sorted by ts.
+ */
+export function lastLogged(events: UsageEvent[], now: number): number | null {
+  for (let i = events.length - 1; i >= 0; i--) {
+    const event = events[i];
+    if (event.ts <= now) return event.ts;
+    if (isSpan(event) && event.start <= now) return now;
+  }
+  return null;
 }
 
 export interface Milestone {
@@ -350,7 +390,7 @@ export interface GoalStatus {
 /** Compares the total within the goal's rolling window (plus a `pending` amount) to the goal. */
 export function goalStatus(events: UsageEvent[], goal: Goal | undefined, now: number, pending = 0): GoalStatus | null {
   if (!goal) return null;
-  const total = roundAmount(sumSince(events, now - windowMs(goal)) + pending);
+  const total = roundAmount(totalSoFar(events, now - windowMs(goal), now) + pending);
   return { total, goal: goal.value, state: total >= goal.value ? "met" : "short" };
 }
 

@@ -1,7 +1,7 @@
 import { useRef, useState } from "preact/hooks";
 import type { Group, Tracker } from "./model";
 import { createGroup, createTracker, eventsFor, homeItems, pendingChanges, reorder, syncNow, syncState, trackersIn, type WithId } from "./store";
-import { dayStart, formatAmount, goalMilestones, goalStatus, limitMilestones, limitStatus, sumSince } from "./stats";
+import { dayStart, formatAmount, goalMilestones, goalStatus, lastLogged, limitMilestones, limitStatus, totalSoFar } from "./stats";
 import { GoalMeter, Icon, LimitMeter, TopBar, formatWait, navigate, now, timeAgo, useWakeAt, windowLabel } from "./ui";
 
 export function Home() {
@@ -76,7 +76,7 @@ export function Home() {
 
 export function TrackerCard({ tracker }: { tracker: WithId<Tracker> }) {
   const events = eventsFor(tracker.id);
-  const today = sumSince(events, dayStart(now.value));
+  const today = totalSoFar(events, dayStart(now.value), now.value);
   const status = limitStatus(events, tracker.limit, now.value);
   const goal = goalStatus(events, tracker.goal, now.value);
   // With no room for another 1 (the Log screen's default amount), how long until there is. Otherwise,
@@ -84,7 +84,7 @@ export function TrackerCard({ tracker }: { tracker: WithId<Tracker> }) {
   const next =
     (tracker.limit && limitMilestones(events, tracker.limit, now.value, 1)[0]) || (tracker.goal && goalMilestones(events, tracker.goal, now.value)[0]) || undefined;
   useWakeAt(next?.at);
-  const last = events[events.length - 1];
+  const last = lastLogged(events, now.value);
   return (
     <button class="tracker-card" onClick={() => navigate(`/t/${tracker.id}`)}>
       <div class="top">
@@ -97,7 +97,7 @@ export function TrackerCard({ tracker }: { tracker: WithId<Tracker> }) {
       {status && <LimitMeter status={status} label={windowLabel(tracker.limit!)} compact={!goal} />}
       {goal && <GoalMeter status={goal} label={windowLabel(tracker.goal!)} />}
       <span class="sub">
-        {last ? `Last ${timeAgo(last.ts, now.value)}` : "Nothing logged yet"}
+        {last !== null ? `Last ${timeAgo(last, now.value)}` : "Nothing logged yet"}
         {next && ` · ${next.label} in ${formatWait(next.at - now.value)}`}
       </span>
     </button>
@@ -116,8 +116,8 @@ function GroupCard({ group }: { group: WithId<Group> }) {
   let due: number | undefined; // When the next met goal falls short, so the card updates then.
   for (const tracker of list) {
     const events = eventsFor(tracker.id);
-    const latest = events[events.length - 1];
-    if (latest && (!last || latest.ts > last.ts)) last = { name: tracker.name, ts: latest.ts };
+    const latest = lastLogged(events, now.value);
+    if (latest !== null && (!last || latest > last.ts)) last = { name: tracker.name, ts: latest };
     if (limitStatus(events, tracker.limit, now.value)?.state === "over") over.push(tracker.name);
     if (goalStatus(events, tracker.goal, now.value)?.state === "short") short.push(tracker.name);
     const at = tracker.goal && goalMilestones(events, tracker.goal, now.value)[0]?.at;
