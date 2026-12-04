@@ -51,7 +51,16 @@ export interface UsageEvent {
   amount: number;
 }
 
-export type RecordData = Tracker | Group | UsageEvent;
+/** Account-wide preferences, in one record whose id is SETTINGS_ID. */
+export interface Settings {
+  type: "settings";
+  /** The hour days start at (see stats.ts's dayStartHour). Left out for the default. */
+  dayStartHour?: number;
+}
+
+export const SETTINGS_ID = "settings";
+
+export type RecordData = Tracker | Group | UsageEvent | Settings;
 
 export function isTracker(value: unknown): value is Tracker {
   return typeof value === "object" && value !== null && (value as Tracker).type === "tracker";
@@ -59,6 +68,10 @@ export function isTracker(value: unknown): value is Tracker {
 
 export function isGroup(value: unknown): value is Group {
   return typeof value === "object" && value !== null && (value as Group).type === "group";
+}
+
+export function isSettings(value: unknown): value is Settings {
+  return typeof value === "object" && value !== null && (value as Settings).type === "settings";
 }
 
 export function isUsageEvent(value: unknown): value is UsageEvent {

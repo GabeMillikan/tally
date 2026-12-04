@@ -1,7 +1,7 @@
 import { useRef, useState } from "preact/hooks";
 import { BackupError, parseBackup, type ParsedBackup } from "./backup";
-import { toDateInput } from "./stats";
-import { deleteAccount, exportBackup, importBackup, pendingChanges, signOut, syncNow, syncState } from "./store";
+import { DAY_START_HOURS, DEFAULT_DAY_START_HOUR, dayStartHour, toDateInput } from "./stats";
+import { deleteAccount, exportBackup, importBackup, pendingChanges, signOut, syncNow, syncState, updateSettings } from "./store";
 import { TopBar, goBack, navigate, showToast } from "./ui";
 
 export function Settings() {
@@ -9,6 +9,7 @@ export function Settings() {
     <div class="screen">
       <TopBar title="Settings" back={() => goBack()} />
       <main class="content">
+        <DaysSection />
         <AccountSection />
         <BackupSection />
         <SyncSection />
@@ -31,6 +32,41 @@ export function Settings() {
       </main>
     </div>
   );
+}
+
+function DaysSection() {
+  return (
+    <section class="settings-group">
+      <h2 class="section-title">Days</h2>
+      <div class="card stack">
+        <label class="field">
+          A new day starts at
+          <select
+            class="input"
+            value={dayStartHour.value}
+            onChange={(e) => void updateSettings({ dayStartHour: Number(e.currentTarget.value) })}
+          >
+            {DAY_START_HOURS.map((hour) => (
+              <option key={hour} value={hour}>
+                {hourName(hour)}
+                {hour === DEFAULT_DAY_START_HOUR ? " (default)" : ""}
+              </option>
+            ))}
+          </select>
+        </label>
+        <p class="muted small">
+          Anything you log after midnight but before then counts toward the day before, so a late night stays with the evening it began.
+          Today's total, Trends and History all go by it, on all your devices.
+        </p>
+      </div>
+    </section>
+  );
+}
+
+/** "Midnight", or "4:00 AM" (or "04:00" in 24-hour locales). */
+function hourName(hour: number): string {
+  if (hour === 0) return "Midnight";
+  return new Date(2000, 0, 1, hour).toLocaleTimeString(undefined, { hour: "numeric", minute: "2-digit" });
 }
 
 function AccountSection() {

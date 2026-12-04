@@ -6,6 +6,7 @@
 // Entries can be logged ahead of time. Totals up to now only count what has happened by now: one at
 // a later moment once that moment comes, and one spread over a period as the period goes by.
 
+import { signal } from "@preact/signals";
 import { isSpan, type Goal, type Limit, type Rolling, type Tracker, type UsageEvent } from "./model";
 
 export type Unit = "hour" | "day" | "week" | "month";
@@ -51,35 +52,50 @@ export function addUnits(unit: Unit, date: Date, n: number): Date {
   return new Date(date.getFullYear(), date.getMonth() + (unit === "month" ? n : 0), date.getDate() + days);
 }
 
-/** The hour History's days start at: anything earlier counts as the night before. */
-export const NIGHT_ENDS_HOUR = 4;
+/** The hours a day can start at, from midnight (0) to 6am. */
+export const DAY_START_HOURS = [0, 1, 2, 3, 4, 5, 6];
+export const DEFAULT_DAY_START_HOUR = 4;
 
-/**
- * The day History lists an entry ending at `ts` under: its own, or the day before if it's before
- * 4am, so a late night stays with the evening it began ("Thursday night" runs until 4am Friday).
- */
-export function historyDay(ts: number): Date {
-  const day = startOf("day", ts);
-  return new Date(ts).getHours() < NIGHT_ENDS_HOUR ? addUnits("day", day, -1) : day;
+export function isDayStartHour(value: unknown): value is number {
+  return typeof value === "number" && DAY_START_HOURS.includes(value);
 }
 
-/** 4am on a date's day. */
-function atNightEnd(date: Date): Date {
-  return new Date(date.getFullYear(), date.getMonth(), date.getDate(), NIGHT_ENDS_HOUR);
+/**
+ * The hour days start at, a setting (4am unless changed). Anything earlier counts toward the day
+ * before, as its night, so a late night stays with the evening it began: at 4am, "Thursday night"
+ * runs until 4am Friday. At midnight (0), days are calendar days.
+ */
+export const dayStartHour = signal(DEFAULT_DAY_START_HOUR);
+
+/** The day History lists an entry ending at `ts` under: its own, or the day before if it's before the day's start hour. */
+export function historyDay(ts: number): Date {
+  const day = startOf("day", ts);
+  return isNight(ts) ? addUnits("day", day, -1) : day;
+}
+
+/** Whether `ts` is after midnight but before the day's start hour, so it's the night of the calendar's day before. */
+export function isNight(ts: number): boolean {
+  return new Date(ts).getHours() < dayStartHour.value;
+}
+
+/** The day's start hour on a date's day. */
+function atDayStart(date: Date): Date {
+  return new Date(date.getFullYear(), date.getMonth(), date.getDate(), dayStartHour.value);
 }
 
 /**
  * The start of the hour `ts` is in, or of the day, week or month it counts toward. Those run from
- * 4am, like History's days: at 1am it's still the day before, so a late night counts toward the
- * evening it began. A week (from Monday) and a month are made of those days.
+ * the day's start hour, like History's days: at 1am (with days from 4am) it's still the day before,
+ * so a late night counts toward the evening it began. A week (from Monday) and a month are made of
+ * those days.
  */
 export function periodStart(unit: Unit, ts: number): Date {
-  return unit === "hour" ? startOf("hour", ts) : atNightEnd(startOf(unit, historyDay(ts).getTime()));
+  return unit === "hour" ? startOf("hour", ts) : atDayStart(startOf(unit, historyDay(ts).getTime()));
 }
 
 /** Adds `n` periods to the start of one (as from periodStart). */
 export function addPeriods(unit: Unit, date: Date, n: number): Date {
-  return unit === "hour" ? addUnits("hour", date, n) : atNightEnd(addUnits(unit, date, n));
+  return unit === "hour" ? addUnits("hour", date, n) : atDayStart(addUnits(unit, date, n));
 }
 
 /** When the day `ts` counts toward began: what "today" totals from. */
@@ -131,7 +147,7 @@ export interface Bucket {
 }
 
 /**
- * Totals per hour, or per day, week or month (from 4am, as periodStart), for the `count` buckets
+ * Totals per hour, or per day, week or month (from the day's start hour, as periodStart), for the `count` buckets
  * ending with the one containing `now` (as far as `now`), plus `extra` earlier buckets (so rolling
  * averages have history to work with). `events` must be sorted by ts.
  */
@@ -220,15 +236,15 @@ export function hourOfDay(events: UsageEvent[], from: number, to: number): numbe
 }
 
 /**
- * The average total from the day's start (4am, as `dayStart`) up to `now`'s time of day, over the
+ * The average total from the day's start (as `dayStart`) up to `now`'s time of day, over the
  * `days` full days before today: what's usual by this time. Null with no days to go on.
  */
 export function usualByTimeOfDay(events: UsageEvent[], days: number, now: number): number | null {
   if (days < 1) return null;
   const today = periodStart("day", now);
   const clock = new Date(now);
-  // Before 4am, the clock time falls on the calendar day after the day it counts toward.
-  const nextDay = clock.getHours() < NIGHT_ENDS_HOUR ? 1 : 0;
+  // At night, the clock time falls on the calendar day after the day it counts toward.
+  const nextDay = isNight(now) ? 1 : 0;
   let total = 0;
   for (let i = 1; i <= days; i++) {
     const from = addPeriods("day", today, -i);

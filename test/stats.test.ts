@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it } from "vitest";
 import type { UsageEvent } from "../src/client/model";
 import {
   addPeriods,
@@ -6,7 +6,10 @@ import {
   bucketize,
   bucketizeEvery,
   crossings,
+  DAY_START_HOURS,
+  DEFAULT_DAY_START_HOUR,
   dayStart,
+  dayStartHour,
   daysBetween,
   periodStart,
   firstMoment,
@@ -165,6 +168,47 @@ describe("today, late at night", () => {
     expect(usualByTimeOfDay(events, 1, at(2026, 12, 5, 3))).toBe(5);
     // At 1am, only what was logged by 1am counts.
     expect(usualByTimeOfDay(events, 1, at(2026, 12, 5, 1))).toBe(4);
+  });
+});
+
+describe("days starting at another hour", () => {
+  afterEach(() => {
+    dayStartHour.value = DEFAULT_DAY_START_HOUR;
+  });
+
+  it("runs calendar days from midnight", () => {
+    dayStartHour.value = 0;
+    expect(toDateInput(historyDay(at(2026, 12, 4, 0)))).toBe("2026-12-04");
+    expect(toDateTimeInput(periodStart("day", at(2026, 12, 4, 0) + 30 * 60_000))).toBe("2026-12-04T00:00");
+    expect(toDateTimeInput(periodStart("week", at(2026, 11, 30, 2)))).toBe("2026-11-30T00:00");
+    expect(toDateTimeInput(addPeriods("month", periodStart("month", at(2026, 12, 2)), 1))).toBe("2027-01-01T00:00");
+    // Thursday 11pm and Friday 1am are different days.
+    const events = [ev(at(2026, 12, 3, 23), 2), ev(at(2026, 12, 4, 1), 3)];
+    expect(bucketize(events, "day", 2, at(2026, 12, 4, 2)).map((b) => b.total)).toEqual([2, 3]);
+    expect(usualByTimeOfDay(events, 1, at(2026, 12, 5, 2))).toBe(3);
+  });
+
+  it("keeps the night before until a later hour", () => {
+    dayStartHour.value = 6;
+    expect(toDateInput(historyDay(at(2026, 12, 4, 5) + 59 * 60_000))).toBe("2026-12-03");
+    expect(toDateInput(historyDay(at(2026, 12, 4, 6)))).toBe("2026-12-04");
+    expect(dayStart(at(2026, 12, 4, 5))).toBe(at(2026, 12, 3, 6));
+    // 5am Friday is Thursday night's, compared with the same stretch the night before.
+    const events = [ev(at(2026, 12, 3, 4)), ev(at(2026, 12, 3, 23), 2), ev(at(2026, 12, 4, 5), 3)];
+    expect(sumSince(events, dayStart(at(2026, 12, 4, 5) + 30 * 60_000))).toBe(5);
+    expect(usualByTimeOfDay(events, 1, at(2026, 12, 5, 5) + 30 * 60_000)).toBe(5);
+  });
+
+  it("puts every moment within the day it counts toward, through DST changes, whatever the time zone", () => {
+    for (const hour of DAY_START_HOURS) {
+      dayStartHour.value = hour;
+      for (let ts = at(2026, 1, 1, 0) + 17 * 60_000; ts < at(2027, 1, 1, 0); ts += HOUR) {
+        const day = periodStart("day", ts);
+        expect(day.getTime()).toBeLessThanOrEqual(ts);
+        expect(addPeriods("day", day, 1).getTime()).toBeGreaterThan(ts);
+        expect(toDateInput(day)).toBe(toDateInput(historyDay(ts)));
+      }
+    }
   });
 });
 

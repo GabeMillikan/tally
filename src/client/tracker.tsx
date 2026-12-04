@@ -3,13 +3,13 @@ import { Chart, type ChartPoint } from "./chart";
 import { isSpan, type Rolling, type Tracker, type UsageEvent } from "./model";
 import { deleteEvent, eventsFor, logEvent, trackers, type WithId } from "./store";
 import {
-  NIGHT_ENDS_HOUR,
   addPeriods,
   addUnits,
   bucketize,
   bucketizeEvery,
   crossings,
   dayStart,
+  dayStartHour,
   daysBetween,
   firstMoment,
   formatAmount,
@@ -18,6 +18,7 @@ import {
   goalMilestones,
   goalStatus,
   hourOfDay,
+  isNight,
   lastLogged,
   limitMilestones,
   limitStatus,
@@ -285,9 +286,10 @@ function TrendsTab({ tracker, events }: { tracker: WithId<Tracker>; events: Usag
   };
   const nowMs = now.value;
   const dataStart = Math.min(tracker.createdAt, firstMoment(events));
+  const startHour = dayStartHour.value;
 
   const data = useMemo(() => {
-    // Days run from 4am, like History's, so late at night "today" is still the evening's.
+    // Days run from the day's start hour, like History's, so late at night "today" is still the evening's.
     const todayFrom = dayStart(nowMs);
     // "Usual" goes by the full days before today, back to when the tracker started, so today isn't compared with itself.
     const days = Math.min(HOUR_DAYS, daysBetween(historyDay(dataStart).getTime(), historyDay(nowMs).getTime()));
@@ -328,8 +330,8 @@ function TrendsTab({ tracker, events }: { tracker: WithId<Tracker>; events: Usag
       const points: ChartPoint[] = bucketize(events, "hour", count, nowMs).map((b) => {
         const h = b.start.getHours();
         return {
-          // Over a day, every 6 hours; over longer, each day's name where it starts (4am).
-          label: count > 24 ? (h === NIGHT_ENDS_HOUR ? formatDate(b.start, { weekday: "short" }) : "") : h % 6 ? "" : hourLabel(b.start),
+          // Over a day, every 6 hours; over longer, each day's name where it starts (at the day's start hour).
+          label: count > 24 ? (b.start.getTime() === dayStart(b.start.getTime()) ? formatDate(b.start, { weekday: "short" }) : "") : h % 6 ? "" : hourLabel(b.start),
           title: `${dayName(b.start, nowMs)}, ${hourRange(b.start)}`,
           total: roundAmount(b.total),
           avg: usual ? roundAmount(usual[h] / days) : null,
@@ -372,7 +374,7 @@ function TrendsTab({ tracker, events }: { tracker: WithId<Tracker>; events: Usag
       return counted.length ? counted.reduce((s, b) => s + b.total, 0) / counted.length : null;
     };
     return { kind: "period" as const, config, points, current: average(full.slice(window)), previous: average(full.slice(0, window)) };
-  }, [range, grouping, events, nowMs, dataStart, tracker.limit, tracker.goal]);
+  }, [range, grouping, events, nowMs, dataStart, tracker.limit, tracker.goal, startHour]);
   const chartKey = `${range}-${grouping}`;
   // Less is better, as for cutting back, unless there's only a goal to reach. With both, neither is.
   const better = tracker.goal ? (tracker.limit ? null : "more") : "less";
@@ -477,20 +479,20 @@ function hourRange(start: Date): string {
 }
 
 /**
- * The day a time counts toward, as History has it (days run from 4am): "Today", "Yesterday", the
- * weekday, or a week or more back, the date. The hours after midnight are that day's night:
- * "Tonight", "Last night", "Thursday night".
+ * The day a time counts toward, as History has it (days run from the day's start hour): "Today",
+ * "Yesterday", the weekday, or a week or more back, the date. The hours after midnight, before the
+ * day's start, are that day's night: "Tonight", "Last night", "Thursday night".
  */
 function dayName(date: Date, nowMs: number): string {
   const day = historyDay(date.getTime());
   const days = daysBetween(day.getTime(), historyDay(nowMs).getTime());
   const name = days >= 7 ? formatDate(day, { weekday: "short", month: "short", day: "numeric" }) : formatDate(day, { weekday: "long" });
-  if (date.getHours() < NIGHT_ENDS_HOUR) return days === 0 ? "Tonight" : days === 1 ? "Last night" : `${name} night`;
+  if (isNight(date.getTime())) return days === 0 ? "Tonight" : days === 1 ? "Last night" : `${name} night`;
   return days === 0 ? "Today" : days === 1 ? "Yesterday" : name;
 }
 
 /**
- * After midnight, before 4am, when today still began on the calendar's yesterday:
+ * After midnight, before the day's start hour, when today still began on the calendar's yesterday:
  * "Since Thu 4:00 AM". Null at other times.
  */
 function dayStartNote(nowMs: number): string | null {
@@ -536,8 +538,8 @@ const DAYS_PER_PAGE = 30;
 
 /**
  * For an entry that began after midnight but is listed under the day before (History's days run to
- * 4am): the weekday it actually began on, e.g. "Thu". Null for any other entry, including a period
- * that began on an earlier day, whose time already says which.
+ * the day's start hour): the weekday it actually began on, e.g. "Thu". Null for any other entry,
+ * including a period that began on an earlier day, whose time already says which.
  */
 function afterMidnight(event: UsageEvent): string | null {
   const first = event.start ?? event.ts;
@@ -548,6 +550,7 @@ function afterMidnight(event: UsageEvent): string | null {
 
 function HistoryTab({ events }: { events: WithId<UsageEvent>[] }) {
   const [shownDays, setShownDays] = useState(DAYS_PER_PAGE);
+  const startHour = dayStartHour.value;
   const days = useMemo(() => {
     const groups: { start: Date; total: number; entries: WithId<UsageEvent>[] }[] = [];
     for (let i = events.length - 1; i >= 0; i--) {
@@ -559,7 +562,7 @@ function HistoryTab({ events }: { events: WithId<UsageEvent>[] }) {
       group.entries.push(e);
     }
     return groups;
-  }, [events]);
+  }, [events, startHour]);
 
   if (days.length === 0) {
     return (

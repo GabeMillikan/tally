@@ -4,12 +4,13 @@
 // marked dirty; sync pushes dirty records (encrypted) and pulls everything newer than our cursor.
 // Conflicts resolve last-writer-wins per record.
 
-import { computed, signal } from "@preact/signals";
+import { computed, effect, signal } from "@preact/signals";
 import { openDB, type IDBPDatabase } from "idb";
 import { MAX_CHANGES_PER_SYNC, type AuthResponse, type SyncResponse } from "../shared/api";
 import { createBackup, type Backup, type ParsedBackup } from "./backup";
 import { decryptRecord, deriveAccountKeys, encryptRecord, generateDataKey, unwrapDataKey, wrapDataKey } from "./crypto";
-import { isGroup, isTracker, isUsageEvent, type Group, type RecordData, type Tracker, type UsageEvent } from "./model";
+import { SETTINGS_ID, isGroup, isSettings, isTracker, isUsageEvent, type Group, type RecordData, type Settings, type Tracker, type UsageEvent } from "./model";
+import { DEFAULT_DAY_START_HOUR, dayStartHour, isDayStartHour } from "./stats";
 
 export type WithId<T> = T & { id: string };
 
@@ -136,6 +137,13 @@ export function eventsFor(trackerId: string): WithId<UsageEvent>[] {
   return index.value.events.get(trackerId) ?? NO_EVENTS;
 }
 
+// Days start at the account's chosen hour, wherever it was set. (Signed out, the default.)
+effect(() => {
+  void revision.value;
+  const data = records.get(SETTINGS_ID)?.data;
+  dayStartHour.value = isSettings(data) && isDayStartHour(data.dayStartHour) ? data.dayStartHour : DEFAULT_DAY_START_HOUR;
+});
+
 export const pendingChanges = computed(() => {
   void revision.value;
   let n = 0;
@@ -252,6 +260,12 @@ export async function updateEvent(id: string, patch: { ts?: number; amount?: num
 
 export async function restoreEvent(id: string, event: UsageEvent): Promise<void> {
   await put([{ id, data: event }]);
+}
+
+/** Changes account-wide settings. Ones this version doesn't know (from a newer one) are kept. */
+export async function updateSettings(patch: Partial<Omit<Settings, "type">>): Promise<void> {
+  const current = records.get(SETTINGS_ID)?.data;
+  await put([{ id: SETTINGS_ID, data: { ...(isSettings(current) ? current : {}), ...patch, type: "settings" } }]);
 }
 
 /** Saves changes: shown right away, and undone (and the promise rejected) if they can't be stored. */
