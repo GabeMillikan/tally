@@ -263,7 +263,14 @@ function TrendsTab({ tracker, events }: { tracker: WithId<Tracker>; events: Usag
     const days = Math.min(HOUR_DAYS, daysBetween(dataStart, nowMs));
     // "Today so far" runs from 4am, like History's days, so late at night it's still the evening's total.
     const usualDays = Math.min(HOUR_DAYS, daysBetween(historyDay(dataStart).getTime(), historyDay(nowMs).getTime()));
-    const intraday = () => ({ days: usualDays, today: sumSince(events, dayStart(nowMs)), usual: usualByTimeOfDay(events, usualDays, nowMs) });
+    const todayFrom = dayStart(nowMs);
+    const intraday = () => ({
+      days: usualDays,
+      today: sumSince(events, todayFrom),
+      usual: usualByTimeOfDay(events, usualDays, nowMs),
+      // After midnight, before the day turns over: say so, since the calendar says otherwise.
+      todayNote: todayFrom < todayStart ? `Since ${formatTime(todayFrom)} yesterday` : null,
+    });
 
     const minutes = MINUTES[grouping];
     if (minutes) {
@@ -384,6 +391,7 @@ function TrendsTab({ tracker, events }: { tracker: WithId<Tracker>; events: Usag
             <span class="label">Today so far</span>
             <span class="value">{formatAmount(data.today)}</span>
             {data.usual !== null && <Delta current={data.today} previous={data.usual} />}
+            {data.todayNote && <span class="note">{data.todayNote}</span>}
           </div>
           <div class="tile">
             <span class="label">

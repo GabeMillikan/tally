@@ -893,6 +893,11 @@ p {
   font-weight: 650;
 }
 
+.tile .note {
+  font-size: 12px;
+  color: var(--text-2);
+}
+
 .tile .value.text {
   font-size: 18px;
 }
