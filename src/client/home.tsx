@@ -93,7 +93,8 @@ export function TrackerCard({ tracker }: { tracker: WithId<Tracker> }) {
           {formatAmount(today)}
         </span>
       </div>
-      {status && <LimitMeter status={status} label={windowLabel(tracker.limit!)} compact />}
+      {/* With a goal's meter below it, "N left" says which is the limit. */}
+      {status && <LimitMeter status={status} label={windowLabel(tracker.limit!)} compact={!goal} />}
       {goal && <GoalMeter status={goal} label={windowLabel(tracker.goal!)} />}
       <span class="sub">
         {last ? `Last ${timeAgo(last.ts, now.value)}` : "Nothing logged yet"}
