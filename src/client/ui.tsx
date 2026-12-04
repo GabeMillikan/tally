@@ -2,10 +2,10 @@
 
 import { signal } from "@preact/signals";
 import type { ComponentChildren } from "preact";
-import { useRef } from "preact/hooks";
+import { useEffect, useRef } from "preact/hooks";
 import type { Limit } from "./model";
-import type { LimitStatus } from "./stats";
-import { formatAmount } from "./stats";
+import type { LimitStatus, Milestone } from "./stats";
+import { daysBetween, formatAmount } from "./stats";
 
 // ---------- Routing (hash based, so the static asset server needs no route config) ----------
 
@@ -102,6 +102,17 @@ export function useLastSeen<T>(value: T | undefined): T | undefined {
 export const now = signal(Date.now());
 setInterval(() => (now.value = Date.now()), 30_000);
 document.addEventListener("visibilitychange", () => (now.value = Date.now()));
+
+/** Updates the clock right at `at`, so a countdown to it ends on time rather than at the next tick. */
+export function useWakeAt(at: number | null | undefined): void {
+  useEffect(() => {
+    if (at == null) return;
+    const delay = at - Date.now();
+    if (delay > 86_400_000) return; // The regular tick gets there first; and setTimeout overflows past ~24 days.
+    const timer = setTimeout(() => (now.value = Date.now()), Math.max(0, delay) + 20);
+    return () => clearTimeout(timer);
+  }, [at]);
+}
 
 // ---------- Toast ----------
 
@@ -201,7 +212,43 @@ export function LimitMeter({ status, label, compact }: { status: LimitStatus; la
   );
 }
 
+/** Countdowns to each milestone, e.g. "Room for 1 / in 1h 5m / 3:40 PM". */
+export function LimitTimers({ milestones, nowMs }: { milestones: Milestone[]; nowMs: number }) {
+  if (milestones.length === 0) return null;
+  return (
+    <ul class="timers" aria-label="When your limit frees up">
+      {milestones.map((m) => (
+        <li key={m.label} class="timer">
+          <span class="label">{m.label}</span>
+          <span class="value">
+            <small>in </small>
+            {formatWait(m.at - nowMs)}
+          </span>
+          <span class="when">{formatWhen(m.at, nowMs)}</span>
+        </li>
+      ))}
+    </ul>
+  );
+}
+
 // ---------- Formatting ----------
+
+/** A wait as "45m", "1h 5m" or "2d 4h", rounded up so it never says less than is left. */
+export function formatWait(ms: number): string {
+  const minutes = Math.max(1, Math.ceil(ms / 60_000));
+  if (minutes < 60) return `${minutes}m`;
+  if (minutes < 24 * 60) return minutes % 60 ? `${Math.floor(minutes / 60)}h ${minutes % 60}m` : `${minutes / 60}h`;
+  const hours = Math.ceil(ms / 3_600_000);
+  return hours % 24 ? `${Math.floor(hours / 24)}d ${hours % 24}h` : `${hours / 24}d`;
+}
+
+/** A time later today ("3:40 PM"), within the week ("Thu 8:12 AM"), or further off ("Dec 10"). */
+export function formatWhen(ts: number, nowMs: number): string {
+  const days = daysBetween(nowMs, ts);
+  if (days === 0) return formatTime(ts);
+  if (days < 7) return `${formatDate(new Date(ts), { weekday: "short" })} ${formatTime(ts)}`;
+  return formatDate(new Date(ts), { month: "short", day: "numeric" });
+}
 
 export function timeAgo(ts: number, nowMs: number): string {
   const minutes = Math.floor((nowMs - ts) / 60_000);

@@ -21,11 +21,8 @@ export function startOf(unit: Unit, ts: number): Date {
 
 /** Adds `n` units to the start of a unit (as from startOf). */
 export function addUnits(unit: Unit, date: Date, n: number): Date {
-  if (unit === "hour") {
-    const d = new Date(date);
-    d.setHours(d.getHours() + n);
-    return d;
-  }
+  // Real hours, not clock hours: setHours can skip or repeat an hour across a DST change.
+  if (unit === "hour") return new Date(date.getTime() + n * 3_600_000);
   const days = unit === "day" ? n : unit === "week" ? 7 * n : 0;
   return new Date(date.getFullYear(), date.getMonth() + (unit === "month" ? n : 0), date.getDate() + days);
 }
@@ -119,6 +116,26 @@ export function hourOfDay(events: UsageEvent[], days: number, now: number): numb
   return hours;
 }
 
+/**
+ * The average total from midnight up to `now`'s time of day, over the `days` full days before
+ * today: what's usual by this time. Null with no days to go on.
+ */
+export function usualByTimeOfDay(events: UsageEvent[], days: number, now: number): number | null {
+  if (days < 1) return null;
+  const today = startOf("day", now).getTime();
+  const from = addUnits("day", startOf("day", now), -days).getTime();
+  const cutoff = timeOfDay(now);
+  let total = 0;
+  for (const event of events) if (event.ts >= from && event.ts < today && timeOfDay(event.ts) < cutoff) total += event.amount;
+  return roundAmount(total / days);
+}
+
+/** Clock time as ms past midnight, so the same time on different days compares equal across DST. */
+function timeOfDay(ts: number): number {
+  const d = new Date(ts);
+  return ((d.getHours() * 60 + d.getMinutes()) * 60 + d.getSeconds()) * 1000 + d.getMilliseconds();
+}
+
 export interface LimitStatus {
   /** Total within the limit's rolling window ending now. */
   total: number;
@@ -144,6 +161,49 @@ export function limitStatus(events: UsageEvent[], limit: Limit | undefined, now:
   const total = roundAmount(sumSince(events, now - windowMs(limit)) + pending);
   const state = total > limit.value ? "over" : total === limit.value && limit.value > 0 ? "at" : "ok";
   return { total, limit: limit.value, state };
+}
+
+/**
+ * When the total within the limit's rolling window will be `target` or less, if nothing more is
+ * logged: `now` if it already is, otherwise the moment enough entries have aged out of the window.
+ * Null if it never will (a negative target). `events` must be sorted by ts.
+ */
+export function whenTotalAtMost(events: UsageEvent[], limit: Limit, now: number, target: number): number | null {
+  target = roundAmount(target);
+  if (target < 0) return null;
+  const span = windowMs(limit);
+  let i = events.length;
+  while (i > 0 && events[i - 1].ts >= now - span) i--;
+  let total = 0;
+  for (let j = i; j < events.length; j++) total += events[j].amount;
+  if (roundAmount(total) <= target) return now;
+  // Oldest first. The window includes its start, so an entry leaves it 1ms after it's `span` old.
+  for (; i < events.length - 1; i++) {
+    total -= events[i].amount;
+    if (roundAmount(total) <= target) return events[i].ts + span + 1;
+  }
+  return events[i].ts + span + 1; // The last entry leaving empties the window.
+}
+
+export interface Milestone {
+  label: string;
+  at: number;
+}
+
+/**
+ * When a limit frees up, if nothing more is logged: room for `amount` (if given), half of the limit,
+ * and all of it. Only those still ahead, soonest first; one that lands at the same moment as an
+ * earlier one is left out. Empty if `amount` (or with none, what's logged already) fits now.
+ */
+export function limitMilestones(events: UsageEvent[], limit: Limit, now: number, amount: number | null): Milestone[] {
+  if (limitStatus(events, limit, now, amount ?? 0)?.state !== "over") return [];
+  const candidates = [
+    { label: `Room for ${formatAmount(amount ?? 0)}`, at: amount === null ? null : whenTotalAtMost(events, limit, now, limit.value - amount) },
+    { label: "Half reset", at: whenTotalAtMost(events, limit, now, limit.value / 2) },
+    { label: "Full reset", at: whenTotalAtMost(events, limit, now, 0) },
+  ];
+  const ahead = candidates.filter((m): m is Milestone => m.at !== null && m.at > now).sort((a, b) => a.at - b.at);
+  return ahead.filter((m, i) => i === 0 || m.at !== ahead[i - 1].at);
 }
 
 /** Avoids float noise like 0.1 + 0.2 = 0.30000000000000004 in sums of user-entered decimals. */

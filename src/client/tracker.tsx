@@ -9,16 +9,32 @@ import {
   formatAmount,
   fromDateInput,
   hourOfDay,
+  limitMilestones,
   limitStatus,
   rollingAverage,
   roundAmount,
   startOf,
   sumSince,
+  usualByTimeOfDay,
   windowMs,
   type Bucket,
   type Unit,
 } from "./stats";
-import { Icon, LimitMeter, TopBar, formatDate, formatTime, goBack, navigate, now, showToast, timeAgo, windowLabel } from "./ui";
+import {
+  Icon,
+  LimitMeter,
+  LimitTimers,
+  TopBar,
+  formatDate,
+  formatTime,
+  goBack,
+  navigate,
+  now,
+  showToast,
+  timeAgo,
+  useWakeAt,
+  windowLabel,
+} from "./ui";
 
 type Tab = "log" | "trends" | "history";
 
@@ -76,6 +92,9 @@ function LogTab({ tracker, events }: { tracker: WithId<Tracker>; events: UsageEv
   const status = limitStatus(events, tracker.limit, nowMs);
   const preview = valid ? limitStatus(events, tracker.limit, nowMs, amount) : status;
   const wouldCross = preview?.state === "over" && status?.state !== "over";
+  // When there's no room for the amount, how long until there is (and until the limit is half and fully free).
+  const milestones = tracker.limit ? limitMilestones(events, tracker.limit, nowMs, valid ? amount : null) : [];
+  useWakeAt(milestones[0]?.at);
   const last = events[events.length - 1];
 
   function press(key: string) {
@@ -136,6 +155,7 @@ function LogTab({ tracker, events }: { tracker: WithId<Tracker>; events: UsageEv
           <span class="muted small">{last ? `Last ${timeAgo(last.ts, nowMs)}` : "Nothing logged yet"}</span>
         </div>
         {status && <LimitMeter status={status} label={windowLabel(tracker.limit!)} />}
+        <LimitTimers milestones={milestones} nowMs={nowMs} />
       </div>
 
       <div class="amount">
@@ -170,15 +190,21 @@ function LogTab({ tracker, events }: { tracker: WithId<Tracker>; events: UsageEv
 // ---------------------------------------------------------------------------------------------
 // Trends
 
-type View = "day" | "week" | "month" | "hour";
+type View = "hour" | "day" | "week" | "month" | "timeOfDay";
+type PeriodView = "day" | "week" | "month";
 
-const VIEWS: Record<Exclude<View, "hour">, { unit: Unit; count: number; window: number; labelEvery: number; avgLabel: string; per: string }> = {
+const VIEW_LABELS: Record<View, string> = { hour: "Hourly", day: "Daily", week: "Weekly", month: "Monthly", timeOfDay: "Time of day" };
+
+const VIEWS: Record<PeriodView, { unit: Unit; count: number; window: number; labelEvery: number; avgLabel: string; per: string }> = {
   day: { unit: "day", count: 30, window: 7, labelEvery: 7, avgLabel: "7-day avg", per: "day" },
   week: { unit: "week", count: 26, window: 4, labelEvery: 4, avgLabel: "4-week avg", per: "week" },
   month: { unit: "month", count: 12, window: 3, labelEvery: 2, avgLabel: "3-month avg", per: "month" },
 };
 
+/** Days of history behind the time-of-day chart, and behind what's "usual" on the hourly one. */
 const HOUR_DAYS = 30;
+/** Columns on the hourly chart: the last 24 hours, ending with the current one. */
+const HOURLY_COUNT = 24;
 
 function TrendsTab({ tracker, events }: { tracker: WithId<Tracker>; events: UsageEvent[] }) {
   const [view, setView] = useState<View>("day");
@@ -186,24 +212,39 @@ function TrendsTab({ tracker, events }: { tracker: WithId<Tracker>; events: Usag
   const dataStart = Math.min(tracker.createdAt, events[0]?.ts ?? Infinity);
 
   const data = useMemo(() => {
-    if (view === "hour") {
+    if (view === "timeOfDay") {
       const days = Math.max(1, Math.min(HOUR_DAYS, daysBetween(dataStart, nowMs) + 1));
       const hours = hourOfDay(events, days, nowMs);
       const points: ChartPoint[] = hours.map((total, h) => {
         const date = new Date(2000, 0, 1, h);
-        return {
-          label: date.toLocaleTimeString(undefined, { hour: "numeric" }).replace(/\s/g, "").toLowerCase(),
-          title: `${date.toLocaleTimeString(undefined, { hour: "numeric" })} – ${new Date(2000, 0, 1, h + 1).toLocaleTimeString(undefined, { hour: "numeric" })}`,
-          total: roundAmount(total / days),
-          avg: null,
-          limit: null,
-        };
+        return { label: hourLabel(date), title: hourRange(date), total: roundAmount(total / days), avg: null, limit: null };
       });
       const peak = hours.indexOf(Math.max(...hours));
-      return { kind: "hour" as const, points, days, peakIndex: peak, peak: hours[peak] > 0 ? points[peak].title : null };
+      return { kind: "timeOfDay" as const, points, days, peakIndex: peak, peak: hours[peak] > 0 ? points[peak].title : null };
     }
 
-    const { unit, count, window } = VIEWS[view];
+    if (view === "hour") {
+      const todayStart = startOf("day", nowMs).getTime();
+      // "Usual" goes by the full days before today, back to when the tracker started, so today isn't compared with itself.
+      const days = Math.min(HOUR_DAYS, daysBetween(dataStart, nowMs));
+      const usual = days > 0 ? hourOfDay(events, days, todayStart - 1) : null;
+      const limit = chartLimit(tracker.limit, view);
+      const points: ChartPoint[] = bucketize(events, "hour", HOURLY_COUNT, nowMs).map((b) => {
+        const h = b.start.getHours();
+        return {
+          // Every 6 hours, with the day's name at midnight.
+          label: h % 6 ? "" : h === 0 ? formatDate(b.start, { weekday: "short" }) : hourLabel(b.start),
+          title: `${dayName(b.start, nowMs)}, ${hourRange(b.start)}`,
+          total: roundAmount(b.total),
+          avg: usual ? roundAmount(usual[h] / days) : null,
+          limit: limit && addUnits("hour", b.start, 1).getTime() > limitSince(limit) ? limit.value : null,
+        };
+      });
+      return { kind: "hour" as const, points, days, today: sumSince(events, todayStart), usual: usualByTimeOfDay(events, days, nowMs) };
+    }
+
+    const config = VIEWS[view];
+    const { unit, count, window } = config;
     const buckets = bucketize(events, unit, count, nowMs, window - 1);
     const startIndex = buckets.findIndex((b, i) => i === buckets.length - 1 || buckets[i + 1].start.getTime() > dataStart);
     const avg = rollingAverage(
@@ -228,37 +269,60 @@ function TrendsTab({ tracker, events }: { tracker: WithId<Tracker>; events: Usag
       const counted = bs.filter((b) => addUnits(unit, b.start, 1).getTime() > dataStart);
       return counted.length ? counted.reduce((s, b) => s + b.total, 0) / counted.length : null;
     };
-    return { kind: "period" as const, points, current: average(full.slice(window)), previous: average(full.slice(0, window)) };
+    return { kind: "period" as const, config, points, current: average(full.slice(window)), previous: average(full.slice(0, window)) };
   }, [view, events, nowMs, dataStart, tracker.limit]);
 
   return (
     <main class="content tab-content">
       <div class="chips" role="group" aria-label="Chart view">
-        {(["day", "week", "month", "hour"] as const).map((v) => (
-          <button key={v} aria-pressed={view === v} onClick={() => setView(v)}>
-            {v === "day" ? "Daily" : v === "week" ? "Weekly" : v === "month" ? "Monthly" : "Time of day"}
+        {(Object.keys(VIEW_LABELS) as View[]).map((v) => (
+          <button
+            key={v}
+            aria-pressed={view === v}
+            onClick={(e) => {
+              setView(v);
+              // The chips scroll sideways on narrow screens: bring a partly hidden one fully into view.
+              e.currentTarget.scrollIntoView({ block: "nearest", inline: "nearest" });
+            }}
+          >
+            {VIEW_LABELS[v]}
           </button>
         ))}
       </div>
 
-      {data.kind === "period" && view !== "hour" && (
+      {data.kind === "period" && (
         <div class="tiles">
           <div class="tile">
             <span class="label">
-              Avg per {VIEWS[view].per}, last {VIEWS[view].window} full {VIEWS[view].per}s
+              Avg per {data.config.per}, last {data.config.window} full {data.config.per}s
             </span>
             <span class="value">{data.current === null ? "–" : formatAmount(data.current)}</span>
             {data.current !== null && data.previous !== null && <Delta current={data.current} previous={data.previous} />}
           </div>
           <div class="tile">
             <span class="label">
-              Previous {VIEWS[view].window} {VIEWS[view].per}s
+              Previous {data.config.window} {data.config.per}s
             </span>
             <span class="value">{data.previous === null ? "–" : formatAmount(data.previous)}</span>
           </div>
         </div>
       )}
       {data.kind === "hour" && (
+        <div class="tiles">
+          <div class="tile">
+            <span class="label">Today so far</span>
+            <span class="value">{formatAmount(data.today)}</span>
+            {data.usual !== null && <Delta current={data.today} previous={data.usual} />}
+          </div>
+          <div class="tile">
+            <span class="label">
+              Usual by {formatTime(nowMs)}, last {data.days} {data.days === 1 ? "day" : "days"}
+            </span>
+            <span class="value">{data.usual === null ? "–" : formatAmount(data.usual)}</span>
+          </div>
+        </div>
+      )}
+      {data.kind === "timeOfDay" && (
         <div class="tiles">
           <div class="tile">
             <span class="label">Busiest hour</span>
@@ -276,10 +340,12 @@ function TrendsTab({ tracker, events }: { tracker: WithId<Tracker>; events: Usag
       )}
 
       <div class="card">
-        {view === "hour" ? (
-          <Chart points={data.points} totalLabel="Avg per day" labelEvery={6} labelFromStart initialSelected={data.kind === "hour" ? data.peakIndex : undefined} />
+        {data.kind === "timeOfDay" ? (
+          <Chart key={view} points={data.points} totalLabel="Avg per day" labelEvery={6} labelFromStart initialSelected={data.peakIndex} />
+        ) : data.kind === "hour" ? (
+          <Chart key={view} points={data.points} totalLabel="Total" avgLabel="Usual" labelEvery={1} />
         ) : (
-          <Chart points={data.points} totalLabel="Total" avgLabel={VIEWS[view].avgLabel} labelEvery={VIEWS[view].labelEvery} />
+          <Chart key={view} points={data.points} totalLabel="Total" avgLabel={data.config.avgLabel} labelEvery={data.config.labelEvery} />
         )}
       </div>
     </main>
@@ -287,15 +353,33 @@ function TrendsTab({ tracker, events }: { tracker: WithId<Tracker>; events: Usag
 }
 
 /**
- * The limit to draw on a chart, when its window is exactly one of the chart's columns (24 hours on
- * the daily chart, 7 days on the weekly one). Staying under a rolling limit keeps every column under
- * it too, so the line is a fair comparison; other windows don't map onto columns, so draw nothing.
+ * The limit to draw on a chart, when its window is exactly one of the chart's columns (1 hour on the
+ * hourly chart, 24 hours on the daily one, 7 days on the weekly one). Staying under a rolling limit
+ * keeps every column under it too, so the line is a fair comparison; other windows don't map onto
+ * columns, so draw nothing.
  */
 function chartLimit(limit: Limit | undefined, view: View): Limit | undefined {
   if (!limit) return undefined;
-  const days = windowMs(limit) / 86_400_000;
-  if ((view === "day" && days === 1) || (view === "week" && days === 7)) return limit;
+  const hours = windowMs(limit) / 3_600_000;
+  if ((view === "hour" && hours === 1) || (view === "day" && hours === 24) || (view === "week" && hours === 168)) return limit;
   return undefined;
+}
+
+/** "6am" (or "06" in 24-hour locales), for an axis. */
+function hourLabel(date: Date): string {
+  return date.toLocaleTimeString(undefined, { hour: "numeric" }).replace(/\s/g, "").toLowerCase();
+}
+
+/** "3 PM – 4 PM". */
+function hourRange(start: Date): string {
+  const hour = (d: Date) => d.toLocaleTimeString(undefined, { hour: "numeric" });
+  return `${hour(start)} – ${hour(addUnits("hour", start, 1))}`;
+}
+
+/** "Today", "Yesterday", or the weekday. */
+function dayName(date: Date, nowMs: number): string {
+  const days = daysBetween(date.getTime(), nowMs);
+  return days === 0 ? "Today" : days === 1 ? "Yesterday" : formatDate(date, { weekday: "long" });
 }
 
 /** When a limit took effect (so charts don't draw it over earlier history). */

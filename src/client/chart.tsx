@@ -5,7 +5,7 @@ import { useEffect, useLayoutEffect, useRef, useState } from "preact/hooks";
 import { formatAmount } from "./stats";
 
 export interface ChartPoint {
-  /** Short axis label. */
+  /** Short axis label. Empty for none. */
   label: string;
   /** Full description for the readout, e.g. "Mon, Nov 30". */
   title: string;
@@ -113,7 +113,7 @@ export function Chart({ points, totalLabel, avgLabel, labelEvery, labelFromStart
             <circle cx={x(lastAvg)} cy={y(points[lastAvg].avg!)} r="4" fill="var(--series-2)" stroke="var(--surface)" stroke-width="2" />
           )}
           {points.map((p, i) =>
-            (labelFromStart ? i : points.length - 1 - i) % labelEvery === 0 ? (
+            p.label && (labelFromStart ? i : points.length - 1 - i) % labelEvery === 0 ? (
               <text key={i} x={x(i)} y={HEIGHT - 6} text-anchor="middle">
                 {p.label}
               </text>

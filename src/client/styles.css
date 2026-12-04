@@ -597,6 +597,56 @@ p {
   height: 16px;
 }
 
+/* ---------- Limit countdowns ---------- */
+
+.timers {
+  display: grid;
+  grid-auto-flow: column;
+  grid-auto-columns: minmax(0, 1fr);
+  gap: 8px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.timer {
+  display: flex;
+  flex-direction: column;
+  padding: 8px 12px;
+  border-radius: 12px;
+  background: var(--surface);
+  font-size: 12px;
+  color: var(--text-2);
+}
+
+.timer .value {
+  font-size: 17px;
+  font-weight: 650;
+  color: var(--text);
+  font-variant-numeric: tabular-nums;
+}
+
+.timer .value small {
+  font-size: 12px;
+  font-weight: 500;
+  color: var(--text-2);
+}
+
+/* Room for "23h 59m" in three columns on the narrowest phones. */
+@media (max-width: 359px) {
+  .timer {
+    padding: 8px 10px;
+  }
+
+  .timer .value {
+    white-space: nowrap;
+  }
+
+  .timer .value small {
+    display: none;
+  }
+}
+
 /* ---------- Tabs ---------- */
 
 .tabs {
@@ -626,13 +676,23 @@ p {
   box-shadow: 0 1px 2px rgba(0, 0, 0, 0.08);
 }
 
+/* One row that scrolls sideways when it's wider than the screen, running to the screen's edges so a cut-off chip shows there's more. */
 .chips {
   display: flex;
   gap: 8px;
-  flex-wrap: wrap;
+  overflow-x: auto;
+  margin: 0 -16px;
+  padding: 0 16px;
+  scroll-padding: 0 16px;
+  scrollbar-width: none;
+}
+
+.chips::-webkit-scrollbar {
+  display: none;
 }
 
 .chips button {
+  flex: none;
   min-height: 36px;
   padding: 0 14px;
   border: 1px solid var(--border);
