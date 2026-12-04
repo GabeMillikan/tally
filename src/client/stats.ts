@@ -60,13 +60,28 @@ export function historyDay(ts: number): Date {
   return new Date(ts).getHours() < NIGHT_ENDS_HOUR ? addUnits("day", day, -1) : day;
 }
 
+/** 4am on a date's day. */
+function atNightEnd(date: Date): Date {
+  return new Date(date.getFullYear(), date.getMonth(), date.getDate(), NIGHT_ENDS_HOUR);
+}
+
 /**
- * When the day `ts` counts toward began: 4am on History's day for it, so at 1am it's still the
- * evening before (and "today so far" includes it).
+ * The start of the hour `ts` is in, or of the day, week or month it counts toward. Those run from
+ * 4am, like History's days: at 1am it's still the day before, so a late night counts toward the
+ * evening it began. A week (from Monday) and a month are made of those days.
  */
+export function periodStart(unit: Unit, ts: number): Date {
+  return unit === "hour" ? startOf("hour", ts) : atNightEnd(startOf(unit, historyDay(ts).getTime()));
+}
+
+/** Adds `n` periods to the start of one (as from periodStart). */
+export function addPeriods(unit: Unit, date: Date, n: number): Date {
+  return unit === "hour" ? addUnits("hour", date, n) : atNightEnd(addUnits(unit, date, n));
+}
+
+/** When the day `ts` counts toward began: what "today" totals from. */
 export function dayStart(ts: number): number {
-  const day = historyDay(ts);
-  return new Date(day.getFullYear(), day.getMonth(), day.getDate(), NIGHT_ENDS_HOUR).getTime();
+  return periodStart("day", ts).getTime();
 }
 
 /** Calendar days from one date's day to another's (0 for the same day), whatever DST does in between. */
@@ -113,14 +128,15 @@ export interface Bucket {
 }
 
 /**
- * Totals per bucket for the `count` buckets ending with the one containing `now`, plus `extra`
- * earlier buckets (so rolling averages have history to work with). `events` must be sorted by ts.
+ * Totals per hour, or per day, week or month (from 4am, as periodStart), for the `count` buckets
+ * ending with the one containing `now`, plus `extra` earlier buckets (so rolling averages have
+ * history to work with). `events` must be sorted by ts.
  */
 export function bucketize(events: UsageEvent[], unit: Unit, count: number, now: number, extra = 0): Bucket[] {
-  const last = startOf(unit, now);
+  const last = periodStart(unit, now);
   const buckets: Bucket[] = [];
-  for (let i = count + extra - 1; i >= 0; i--) buckets.push({ start: addUnits(unit, last, -i), total: 0 });
-  const end = addUnits(unit, last, 1).getTime();
+  for (let i = count + extra - 1; i >= 0; i--) buckets.push({ start: addPeriods(unit, last, -i), total: 0 });
+  const end = addPeriods(unit, last, 1).getTime();
   const starts = buckets.map((bucket) => bucket.start.getTime());
   let b = 0;
   for (const event of events) {
@@ -183,10 +199,8 @@ export function rollingAverage(values: number[], window: number, dataStart = 0):
   return out;
 }
 
-/** Totals by hour of day (0-23) over the last `days` days, up to and including `now`. */
-export function hourOfDay(events: UsageEvent[], days: number, now: number): number[] {
-  const from = addUnits("day", startOf("day", now), -(days - 1)).getTime();
-  const to = now + 1;
+/** Totals by hour of day (0-23) within [from, to). `events` must be sorted by ts. */
+export function hourOfDay(events: UsageEvent[], from: number, to: number): number[] {
   const hours = new Array<number>(24).fill(0);
   for (let i = events.length - 1; i >= 0 && events[i].ts >= from; i--) {
     const event = events[i];
@@ -209,16 +223,15 @@ export function hourOfDay(events: UsageEvent[], days: number, now: number): numb
  */
 export function usualByTimeOfDay(events: UsageEvent[], days: number, now: number): number | null {
   if (days < 1) return null;
-  const today = historyDay(now);
+  const today = periodStart("day", now);
   const clock = new Date(now);
   // Before 4am, the clock time falls on the calendar day after the day it counts toward.
   const nextDay = clock.getHours() < NIGHT_ENDS_HOUR ? 1 : 0;
   let total = 0;
   for (let i = 1; i <= days; i++) {
-    const day = addUnits("day", today, -i);
-    // The same clock times on that day, whatever DST did in between.
-    const from = new Date(day.getFullYear(), day.getMonth(), day.getDate(), NIGHT_ENDS_HOUR);
-    const cutoff = new Date(day.getFullYear(), day.getMonth(), day.getDate() + nextDay, clock.getHours(), clock.getMinutes(), clock.getSeconds(), clock.getMilliseconds());
+    const from = addPeriods("day", today, -i);
+    // The same clock time that many days back, whatever DST did in between.
+    const cutoff = new Date(from.getFullYear(), from.getMonth(), from.getDate() + nextDay, clock.getHours(), clock.getMinutes(), clock.getSeconds(), clock.getMilliseconds());
     total += sumSince(events, from.getTime(), cutoff.getTime());
   }
   return roundAmount(total / days);

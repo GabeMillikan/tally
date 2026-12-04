@@ -1,7 +1,7 @@
 import { useRef, useState } from "preact/hooks";
 import type { Group, Tracker } from "./model";
 import { createGroup, createTracker, eventsFor, homeItems, pendingChanges, reorder, syncNow, syncState, trackersIn, type WithId } from "./store";
-import { formatAmount, limitMilestones, limitStatus, startOf, sumSince } from "./stats";
+import { dayStart, formatAmount, limitMilestones, limitStatus, sumSince } from "./stats";
 import { Icon, LimitMeter, TopBar, formatWait, navigate, now, timeAgo, useWakeAt, windowLabel } from "./ui";
 
 export function Home() {
@@ -76,7 +76,7 @@ export function Home() {
 
 export function TrackerCard({ tracker }: { tracker: WithId<Tracker> }) {
   const events = eventsFor(tracker.id);
-  const today = sumSince(events, startOf("day", now.value).getTime());
+  const today = sumSince(events, dayStart(now.value));
   const status = limitStatus(events, tracker.limit, now.value);
   // With no room for another 1 (the Log screen's default amount), how long until there is.
   const next = tracker.limit ? limitMilestones(events, tracker.limit, now.value, 1)[0] : undefined;

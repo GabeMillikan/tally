@@ -3,6 +3,8 @@ import { Chart, type ChartPoint } from "./chart";
 import { isSpan, type Limit, type Tracker, type UsageEvent } from "./model";
 import { deleteEvent, eventsFor, logEvent, trackers, type WithId } from "./store";
 import {
+  NIGHT_ENDS_HOUR,
+  addPeriods,
   addUnits,
   bucketize,
   bucketizeEvery,
@@ -93,7 +95,8 @@ function LogTab({ tracker, events }: { tracker: WithId<Tracker>; events: UsageEv
   const valid = Number.isFinite(amount) && amount > 0;
 
   const nowMs = now.value;
-  const today = sumSince(events, startOf("day", nowMs).getTime());
+  const today = sumSince(events, dayStart(nowMs));
+  const todayNote = dayStartNote(nowMs);
   const status = limitStatus(events, tracker.limit, nowMs);
   const preview = valid ? limitStatus(events, tracker.limit, nowMs, amount) : status;
   const wouldCross = preview?.state === "over" && status?.state !== "over";
@@ -139,13 +142,20 @@ function LogTab({ tracker, events }: { tracker: WithId<Tracker>; events: UsageEv
     <main class="log">
       <div class="log-status">
         <div class="headline">
-          <span class="big" aria-label={`${formatAmount(today)} today`}>
-            {formatAmount(today)}
-            <span class="today-label">
-              {" "}
-              today
+          <div class="today-total">
+            <span class="big" aria-label={`${formatAmount(today)} today${todayNote ? `, ${todayNote.toLowerCase()}` : ""}`}>
+              {formatAmount(today)}
+              <span class="today-label">
+                {" "}
+                today
+              </span>
             </span>
-          </span>
+            {todayNote && (
+              <span class="muted small" aria-hidden="true">
+                {todayNote}
+              </span>
+            )}
+          </div>
           <span class="muted small">{last ? `Last ${timeAgo(last.ts, nowMs)}` : "Nothing logged yet"}</span>
         </div>
         {status && <LimitMeter status={status} label={windowLabel(tracker.limit!)} />}
@@ -258,18 +268,15 @@ function TrendsTab({ tracker, events }: { tracker: WithId<Tracker>; events: Usag
   const dataStart = Math.min(tracker.createdAt, firstMoment(events));
 
   const data = useMemo(() => {
-    const todayStart = startOf("day", nowMs).getTime();
-    // "Usual" goes by the full days before today, back to when the tracker started, so today isn't compared with itself.
-    const days = Math.min(HOUR_DAYS, daysBetween(dataStart, nowMs));
-    // "Today so far" runs from 4am, like History's days, so late at night it's still the evening's total.
-    const usualDays = Math.min(HOUR_DAYS, daysBetween(historyDay(dataStart).getTime(), historyDay(nowMs).getTime()));
+    // Days run from 4am, like History's, so late at night "today" is still the evening's.
     const todayFrom = dayStart(nowMs);
+    // "Usual" goes by the full days before today, back to when the tracker started, so today isn't compared with itself.
+    const days = Math.min(HOUR_DAYS, daysBetween(historyDay(dataStart).getTime(), historyDay(nowMs).getTime()));
     const intraday = () => ({
-      days: usualDays,
+      days,
       today: sumSince(events, todayFrom),
-      usual: usualByTimeOfDay(events, usualDays, nowMs),
-      // After midnight, before the day turns over: say so, since the calendar says otherwise.
-      todayNote: todayFrom < todayStart ? `Since ${formatTime(todayFrom)} yesterday` : null,
+      usual: usualByTimeOfDay(events, days, nowMs),
+      todayNote: dayStartNote(nowMs),
     });
 
     const minutes = MINUTES[grouping];
@@ -278,8 +285,8 @@ function TrendsTab({ tracker, events }: { tracker: WithId<Tracker>; events: Usag
       const points: ChartPoint[] = bucketizeEvery(events, minutes * MINUTE_MS, count, nowMs).map((b) => {
         const h = b.start.getHours();
         const m = b.start.getMinutes();
-        // Within the hour, every quarter hour; over a day, every 6 hours with the day's name at midnight.
-        const label = count <= 60 ? (m % 15 ? "" : minuteLabel(b.start)) : m || h % 6 ? "" : h === 0 ? formatDate(b.start, { weekday: "short" }) : hourLabel(b.start);
+        // Within the hour, every quarter hour; over a day, every 6 hours.
+        const label = count <= 60 ? (m % 15 ? "" : minuteLabel(b.start)) : m || h % 6 ? "" : hourLabel(b.start);
         const end = new Date(b.start.getTime() + minutes * MINUTE_MS);
         return {
           label,
@@ -294,14 +301,13 @@ function TrendsTab({ tracker, events }: { tracker: WithId<Tracker>; events: Usag
 
     if (grouping === "hour") {
       const count = COLUMNS[range].hour!;
-      const usual = days > 0 ? hourOfDay(events, days, todayStart - 1) : null;
+      const usual = days > 0 ? hourOfDay(events, addPeriods("day", new Date(todayFrom), -days).getTime(), todayFrom) : null;
       const limit = chartLimit(tracker.limit, "hour");
       const points: ChartPoint[] = bucketize(events, "hour", count, nowMs).map((b) => {
         const h = b.start.getHours();
-        const dayLabel = formatDate(b.start, { weekday: "short" });
         return {
-          // Over a day, every 6 hours with the day's name at midnight; over longer, just the days.
-          label: count > 24 ? (h === 0 ? dayLabel : "") : h % 6 ? "" : h === 0 ? dayLabel : hourLabel(b.start),
+          // Over a day, every 6 hours; over longer, each day's name where it starts (4am).
+          label: count > 24 ? (h === NIGHT_ENDS_HOUR ? formatDate(b.start, { weekday: "short" }) : "") : h % 6 ? "" : hourLabel(b.start),
           title: `${dayName(b.start, nowMs)}, ${hourRange(b.start)}`,
           total: roundAmount(b.total),
           avg: usual ? roundAmount(usual[h] / days) : null,
@@ -329,14 +335,14 @@ function TrendsTab({ tracker, events }: { tracker: WithId<Tracker>; events: Usag
       total: roundAmount(b.total),
       // None for the current period: it isn't over, so it would drag the average down.
       avg: i + window - 1 === lastIndex ? null : avg[i + window - 1],
-      limit: limit && addUnits(unit, b.start, 1).getTime() > limitSince(limit) ? limit.value : null,
+      limit: limit && addPeriods(unit, b.start, 1).getTime() > limitSince(limit) ? limit.value : null,
     }));
 
     // Compare the last `window` full periods with the `window` before them. Periods before the
     // tracker existed don't count, so a new tracker's averages aren't dragged down by them.
     const full = bucketize(events, unit, window * 2 + 1, nowMs).slice(0, -1);
     const average = (bs: Bucket[]) => {
-      const counted = bs.filter((b) => addUnits(unit, b.start, 1).getTime() > dataStart);
+      const counted = bs.filter((b) => addPeriods(unit, b.start, 1).getTime() > dataStart);
       return counted.length ? counted.reduce((s, b) => s + b.total, 0) / counted.length : null;
     };
     return { kind: "period" as const, config, points, current: average(full.slice(window)), previous: average(full.slice(0, window)) };
@@ -441,10 +447,27 @@ function hourRange(start: Date): string {
   return `${hour(start)} – ${hour(addUnits("hour", start, 1))}`;
 }
 
-/** "Today", "Yesterday", or the weekday. */
+/**
+ * The day a time counts toward, as History has it (days run from 4am): "Today", "Yesterday", the
+ * weekday, or a week or more back, the date. The hours after midnight are that day's night:
+ * "Tonight", "Last night", "Thursday night".
+ */
 function dayName(date: Date, nowMs: number): string {
-  const days = daysBetween(date.getTime(), nowMs);
-  return days === 0 ? "Today" : days === 1 ? "Yesterday" : formatDate(date, { weekday: "long" });
+  const day = historyDay(date.getTime());
+  const days = daysBetween(day.getTime(), historyDay(nowMs).getTime());
+  const name = days >= 7 ? formatDate(day, { weekday: "short", month: "short", day: "numeric" }) : formatDate(day, { weekday: "long" });
+  if (date.getHours() < NIGHT_ENDS_HOUR) return days === 0 ? "Tonight" : days === 1 ? "Last night" : `${name} night`;
+  return days === 0 ? "Today" : days === 1 ? "Yesterday" : name;
+}
+
+/**
+ * After midnight, before 4am, when today still began on the calendar's yesterday:
+ * "Since Thu 4:00 AM". Null at other times.
+ */
+function dayStartNote(nowMs: number): string | null {
+  const from = dayStart(nowMs);
+  if (from >= startOf("day", nowMs).getTime()) return null;
+  return `Since ${formatDate(new Date(from), { weekday: "short" })} ${formatTime(from)}`;
 }
 
 /** When a limit took effect (so charts don't draw it over earlier history). */

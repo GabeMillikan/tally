@@ -1,11 +1,13 @@
 import { describe, expect, it } from "vitest";
 import type { UsageEvent } from "../src/client/model";
 import {
+  addPeriods,
   amountWithin,
   bucketize,
   bucketizeEvery,
   dayStart,
   daysBetween,
+  periodStart,
   firstMoment,
   formatAmount,
   fromDateTimeInput,
@@ -55,13 +57,43 @@ describe("bucketizeEvery", () => {
 });
 
 describe("bucketize", () => {
-  it("sums events into local-day buckets ending today", () => {
+  it("sums events into days that run from 4am, ending today", () => {
     const now = at(2026, 11, 30, 18);
     const events = [ev(at(2026, 11, 27), 9), ev(at(2026, 11, 28, 1)), ev(at(2026, 11, 28, 23), 2.5), ev(at(2026, 11, 30, 8))];
     const buckets = bucketize(events, "day", 3, now);
-    expect(buckets.map((b) => toDateInput(b.start))).toEqual(["2026-11-28", "2026-11-29", "2026-11-30"]);
-    expect(buckets.map((b) => b.total)).toEqual([3.5, 0, 1]);
-    expect(bucketize(events, "day", 3, now, 1)[0].total).toBe(9);
+    expect(buckets.map((b) => toDateTimeInput(b.start))).toEqual(["2026-11-28T04:00", "2026-11-29T04:00", "2026-11-30T04:00"]);
+    // 1am on the 28th is the 27th's night.
+    expect(buckets.map((b) => b.total)).toEqual([2.5, 0, 1]);
+    expect(bucketize(events, "day", 3, now, 1)[0].total).toBe(10);
+  });
+
+  it("ends with the day still going on after midnight", () => {
+    const now = at(2026, 12, 4, 3); // Friday 3am: still Thursday's
+    const events = [ev(at(2026, 12, 3, 9)), ev(at(2026, 12, 3, 22), 2), ev(at(2026, 12, 4, 1), 3)];
+    const buckets = bucketize(events, "day", 2, now);
+    expect(buckets.map((b) => toDateInput(b.start))).toEqual(["2026-12-02", "2026-12-03"]);
+    expect(buckets.map((b) => b.total)).toEqual([0, 6]);
+  });
+
+  it("starts weeks at 4am Monday and months at 4am on the 1st", () => {
+    // Monday 2am is still the week before; the 1st at 3am, the month before.
+    const weeks = bucketize([ev(at(2026, 11, 30, 2)), ev(at(2026, 11, 30, 5), 2)], "week", 2, at(2026, 12, 1));
+    expect(weeks.map((b) => toDateTimeInput(b.start))).toEqual(["2026-11-23T04:00", "2026-11-30T04:00"]);
+    expect(weeks.map((b) => b.total)).toEqual([1, 2]);
+    const months = bucketize([ev(at(2026, 12, 1, 3)), ev(at(2026, 12, 1, 4), 2)], "month", 2, at(2026, 12, 2));
+    expect(months.map((b) => toDateTimeInput(b.start))).toEqual(["2026-11-01T04:00", "2026-12-01T04:00"]);
+    expect(months.map((b) => b.total)).toEqual([1, 2]);
+  });
+
+  it("keeps every day at 4am to 4am through DST changes, whatever the time zone", () => {
+    const days = bucketize([], "day", 366, at(2026, 12, 31));
+    for (const [i, b] of days.entries()) {
+      expect(b.start.getHours()).toBe(4);
+      expect(b.start.getMinutes()).toBe(0);
+      if (i) expect(daysBetween(days[i - 1].start.getTime(), b.start.getTime())).toBe(1);
+    }
+    const weeks = bucketize([], "week", 53, at(2026, 12, 31));
+    expect(weeks.every((b) => b.start.getDay() === 1 && b.start.getHours() === 4)).toBe(true);
   });
 
   it("buckets by real hours", () => {
@@ -79,6 +111,58 @@ describe("bucketize", () => {
   });
 });
 
+describe("periodStart", () => {
+  it("starts days at 4am, so the hours after midnight count toward the day before", () => {
+    expect(toDateTimeInput(periodStart("day", at(2026, 12, 4, 3) + 59 * 60_000))).toBe("2026-12-03T04:00");
+    expect(toDateTimeInput(periodStart("day", at(2026, 12, 4, 4)))).toBe("2026-12-04T04:00");
+    expect(toDateTimeInput(periodStart("day", at(2026, 12, 4, 0)))).toBe("2026-12-03T04:00");
+    expect(dayStart(at(2026, 12, 4, 3))).toBe(at(2026, 12, 3, 4));
+    expect(dayStart(at(2026, 12, 4, 23))).toBe(at(2026, 12, 4, 4));
+  });
+
+  it("starts weeks on Monday and months on the 1st, at 4am", () => {
+    expect(toDateTimeInput(periodStart("week", at(2026, 11, 30, 3)))).toBe("2026-11-23T04:00"); // Monday 3am
+    expect(toDateTimeInput(periodStart("week", at(2026, 11, 30, 4)))).toBe("2026-11-30T04:00");
+    expect(toDateTimeInput(periodStart("month", at(2026, 12, 1, 3)))).toBe("2026-11-01T04:00");
+    expect(toDateTimeInput(periodStart("month", at(2027, 1, 1, 1)))).toBe("2026-12-01T04:00"); // New Year's night
+    expect(toDateTimeInput(periodStart("hour", at(2026, 12, 4, 3) + 59 * 60_000))).toBe("2026-12-04T03:00");
+  });
+
+  it("adds whole periods, staying at 4am", () => {
+    const day = periodStart("day", at(2026, 3, 8, 12)); // A DST change in North America
+    expect(toDateTimeInput(addPeriods("day", day, -1))).toBe("2026-03-07T04:00");
+    expect(toDateTimeInput(addPeriods("day", day, 1))).toBe("2026-03-09T04:00");
+    expect(toDateTimeInput(addPeriods("week", periodStart("week", at(2026, 12, 2)), 1))).toBe("2026-12-07T04:00");
+    expect(toDateTimeInput(addPeriods("month", periodStart("month", at(2026, 12, 2)), 1))).toBe("2027-01-01T04:00");
+  });
+});
+
+describe("today, late at night", () => {
+  // Thursday night: 3 before midnight, then 2 more after it.
+  const events = [ev(at(2026, 12, 3, 21)), ev(at(2026, 12, 3, 22)), ev(at(2026, 12, 3, 23) + 30 * 60_000), ev(at(2026, 12, 4, 0) + 30 * 60_000), ev(at(2026, 12, 4, 2))];
+
+  it("still counts the evening before until 4am", () => {
+    expect(sumSince(events, dayStart(at(2026, 12, 4, 3)))).toBe(5);
+    expect(sumSince(events, dayStart(at(2026, 12, 4, 3) + 59 * 60_000))).toBe(5);
+    expect(sumSince(events, dayStart(at(2026, 12, 4, 4)))).toBe(0);
+    // Before midnight, the same day's total so far.
+    const evening = at(2026, 12, 3, 23) + 45 * 60_000;
+    expect(sumSince(events, dayStart(evening), evening + 1)).toBe(3);
+  });
+
+  it("is what History lists under that day", () => {
+    const thursday = events.filter((e) => historyDay(e.ts).getTime() === historyDay(at(2026, 12, 4, 3)).getTime());
+    expect(thursday).toHaveLength(5);
+  });
+
+  it("is compared with the same stretch of earlier nights", () => {
+    // The next night at 3am, Thursday's 4am to Friday's 3am is the 1 day before.
+    expect(usualByTimeOfDay(events, 1, at(2026, 12, 5, 3))).toBe(5);
+    // At 1am, only what was logged by 1am counts.
+    expect(usualByTimeOfDay(events, 1, at(2026, 12, 5, 1))).toBe(4);
+  });
+});
+
 describe("rollingAverage", () => {
   it("averages a trailing window that never reaches back before the data starts", () => {
     expect(rollingAverage([1, 2, 3, 4], 2)).toEqual([1, 1.5, 2.5, 3.5]);
@@ -87,10 +171,12 @@ describe("rollingAverage", () => {
 });
 
 describe("hourOfDay", () => {
-  it("totals by hour over recent days", () => {
-    const now = at(2026, 11, 30, 20);
-    const hours = hourOfDay([ev(at(2026, 11, 1, 9)), ev(at(2026, 11, 29, 9)), ev(at(2026, 11, 30, 9), 2)], 7, now);
-    expect(hours[9]).toBe(3);
+  it("totals by hour of day within a range, not including its end", () => {
+    const events = [ev(at(2026, 11, 1, 9)), ev(at(2026, 11, 29, 9)), ev(at(2026, 11, 30, 2), 4), ev(at(2026, 11, 30, 9), 2)];
+    const hours = hourOfDay(events, at(2026, 11, 23, 4), at(2026, 11, 30, 9));
+    expect(hours[9]).toBe(1);
+    expect(hours[2]).toBe(4);
+    expect(hourOfDay(events, at(2026, 11, 23, 4), at(2026, 11, 30, 9) + 1)[9]).toBe(3);
   });
 });
 
@@ -243,24 +329,27 @@ describe("entries spread over a period", () => {
 
   it("split across the days and hours they cover", () => {
     const now = at(2026, 11, 30, 18);
-    // 4 from 10pm to 2am: 2 on each side of midnight.
-    const events = [ev(at(2026, 11, 29, 20)), span(at(2026, 11, 29, 22), at(2026, 11, 30, 2), 4), ev(at(2026, 11, 30, 9))];
+    // 4 from 2am to 6am: 2 on each side of 4am, where the day turns over.
+    const events = [ev(at(2026, 11, 29, 20)), span(at(2026, 11, 30, 2), at(2026, 11, 30, 6), 4), ev(at(2026, 11, 30, 9))];
     expect(bucketize(events, "day", 2, now).map((b) => b.total)).toEqual([3, 3]);
-    expect(sumSince(events, startOf("day", now).getTime())).toBe(3);
+    expect(sumSince(events, dayStart(now))).toBe(3);
+    expect(sumSince(events, startOf("day", now).getTime())).toBe(5);
     const hours = bucketize(events, "hour", 24, now);
-    expect(hours.find((b) => b.start.getTime() === at(2026, 11, 29, 23))!.total).toBe(1);
-    expect(hours.find((b) => b.start.getTime() === at(2026, 11, 30, 1))!.total).toBe(1);
+    expect(hours.find((b) => b.start.getTime() === at(2026, 11, 30, 2))!.total).toBe(1);
+    expect(hours.find((b) => b.start.getTime() === at(2026, 11, 30, 5))!.total).toBe(1);
+    // One across midnight stays within the night's day.
+    expect(bucketize([span(at(2026, 11, 29, 22), at(2026, 11, 30, 2), 4)], "day", 2, now).map((b) => b.total)).toEqual([4, 0]);
   });
 
   it("split by hour of day, only within the days asked for", () => {
-    const now = at(2026, 12, 2, 20);
-    const hours = hourOfDay([span(at(2026, 12, 1, 22), at(2026, 12, 2, 1), 3), span(at(2026, 12, 2, 9), at(2026, 12, 2, 11) + HOUR / 2, 5)], 1, now);
-    expect(hours[23]).toBe(0); // Yesterday is outside the 1 day.
+    const from = at(2026, 12, 2, 0);
+    const hours = hourOfDay([span(at(2026, 12, 1, 22), at(2026, 12, 2, 1), 3), span(at(2026, 12, 2, 9), at(2026, 12, 2, 11) + HOUR / 2, 5)], from, at(2026, 12, 2, 20));
+    expect(hours[23]).toBe(0); // Before the range.
     expect(hours[0]).toBe(1);
     expect(hours[9]).toBe(2);
     expect(hours[11]).toBe(1);
-    // Up to now, not past it.
-    const partway = hourOfDay([span(at(2026, 12, 2, 19), at(2026, 12, 2, 21), 2)], 1, at(2026, 12, 2, 19) + HOUR / 2);
+    // Up to the range's end, not past it.
+    const partway = hourOfDay([span(at(2026, 12, 2, 19), at(2026, 12, 2, 21), 2)], from, at(2026, 12, 2, 19) + HOUR / 2);
     expect(partway[19]).toBeCloseTo(0.5, 5);
     expect(partway[20]).toBe(0);
   });

@@ -740,6 +740,12 @@ p {
   gap: 12px;
 }
 
+.log-status .today-total {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
 .log-status .today-label {
   font-size: 16px;
   font-weight: 500;
