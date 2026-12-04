@@ -56,7 +56,8 @@ export function Chart({ points, totalLabel, avgLabel, labelEvery, labelFromStart
   const plotW = Math.max(1, width - PAD.left - PAD.right);
   const plotH = HEIGHT - PAD.top - PAD.bottom;
   const slot = plotW / points.length;
-  const barW = Math.max(2, Math.min(24, slot - 2));
+  // A 2px gap between columns, until they're too narrow for one (e.g. 168 hours on a phone).
+  const barW = slot >= 4 ? Math.min(24, slot - 2) : Math.max(1, slot * 0.75);
   const x = (i: number) => PAD.left + slot * i + slot / 2;
   const y = (v: number) => PAD.top + plotH - (v / top) * plotH;
   const baseline = y(0);
