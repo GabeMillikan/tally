@@ -60,6 +60,15 @@ export function historyDay(ts: number): Date {
   return new Date(ts).getHours() < NIGHT_ENDS_HOUR ? addUnits("day", day, -1) : day;
 }
 
+/**
+ * When the day `ts` counts toward began: 4am on History's day for it, so at 1am it's still the
+ * evening before (and "today so far" includes it).
+ */
+export function dayStart(ts: number): number {
+  const day = historyDay(ts);
+  return new Date(day.getFullYear(), day.getMonth(), day.getDate(), NIGHT_ENDS_HOUR).getTime();
+}
+
 /** Calendar days from one date's day to another's (0 for the same day), whatever DST does in between. */
 export function daysBetween(from: number, to: number): number {
   return Math.round((startOf("day", to).getTime() - startOf("day", from).getTime()) / DAY_MS);
@@ -195,19 +204,22 @@ export function hourOfDay(events: UsageEvent[], days: number, now: number): numb
 }
 
 /**
- * The average total from midnight up to `now`'s time of day, over the `days` full days before
- * today: what's usual by this time. Null with no days to go on.
+ * The average total from the day's start (4am, as `dayStart`) up to `now`'s time of day, over the
+ * `days` full days before today: what's usual by this time. Null with no days to go on.
  */
 export function usualByTimeOfDay(events: UsageEvent[], days: number, now: number): number | null {
   if (days < 1) return null;
-  const today = startOf("day", now);
+  const today = historyDay(now);
   const clock = new Date(now);
+  // Before 4am, the clock time falls on the calendar day after the day it counts toward.
+  const nextDay = clock.getHours() < NIGHT_ENDS_HOUR ? 1 : 0;
   let total = 0;
   for (let i = 1; i <= days; i++) {
     const day = addUnits("day", today, -i);
-    // The same clock time on that day, whatever DST did in between.
-    const cutoff = new Date(day.getFullYear(), day.getMonth(), day.getDate(), clock.getHours(), clock.getMinutes(), clock.getSeconds(), clock.getMilliseconds());
-    total += sumSince(events, day.getTime(), cutoff.getTime());
+    // The same clock times on that day, whatever DST did in between.
+    const from = new Date(day.getFullYear(), day.getMonth(), day.getDate(), NIGHT_ENDS_HOUR);
+    const cutoff = new Date(day.getFullYear(), day.getMonth(), day.getDate() + nextDay, clock.getHours(), clock.getMinutes(), clock.getSeconds(), clock.getMilliseconds());
+    total += sumSince(events, from.getTime(), cutoff.getTime());
   }
   return roundAmount(total / days);
 }

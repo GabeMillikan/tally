@@ -4,6 +4,7 @@ import {
   amountWithin,
   bucketize,
   bucketizeEvery,
+  dayStart,
   daysBetween,
   firstMoment,
   formatAmount,
@@ -105,6 +106,19 @@ describe("usualByTimeOfDay", () => {
     ];
     expect(usualByTimeOfDay(events, 2, now)).toBe(3);
     expect(usualByTimeOfDay(events, 0, now)).toBeNull();
+  });
+
+  it("counts days from 4am, so after midnight it's still the evening before", () => {
+    const now = at(2026, 12, 3, 1); // 1am: still Dec 2's night
+    const events = [
+      ev(at(2026, 11, 30, 3), 9), // Before Nov 30's 4am: Nov 29's night, outside the 2 days
+      ev(at(2026, 11, 30, 22), 2),
+      ev(at(2026, 12, 2, 0), 4), // Dec 1's night, by 1am
+      ev(at(2026, 12, 2, 2), 8), // After 1am
+      ev(at(2026, 12, 1, 20), 6),
+    ];
+    expect(usualByTimeOfDay(events, 2, now)).toBe(6);
+    expect(new Date(dayStart(now)).getTime()).toBe(at(2026, 12, 2, 4));
   });
 });
 

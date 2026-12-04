@@ -6,6 +6,7 @@ import {
   addUnits,
   bucketize,
   bucketizeEvery,
+  dayStart,
   daysBetween,
   firstMoment,
   formatAmount,
@@ -260,7 +261,9 @@ function TrendsTab({ tracker, events }: { tracker: WithId<Tracker>; events: Usag
     const todayStart = startOf("day", nowMs).getTime();
     // "Usual" goes by the full days before today, back to when the tracker started, so today isn't compared with itself.
     const days = Math.min(HOUR_DAYS, daysBetween(dataStart, nowMs));
-    const intraday = () => ({ days, today: sumSince(events, todayStart), usual: usualByTimeOfDay(events, days, nowMs) });
+    // "Today so far" runs from 4am, like History's days, so late at night it's still the evening's total.
+    const usualDays = Math.min(HOUR_DAYS, daysBetween(historyDay(dataStart).getTime(), historyDay(nowMs).getTime()));
+    const intraday = () => ({ days: usualDays, today: sumSince(events, dayStart(nowMs)), usual: usualByTimeOfDay(events, usualDays, nowMs) });
 
     const minutes = MINUTES[grouping];
     if (minutes) {
