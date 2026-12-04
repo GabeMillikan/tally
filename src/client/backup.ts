@@ -1,14 +1,15 @@
 // Plaintext backups: export every tracker and entry to a JSON file, and merge a file back in.
 
 import { ID_PATTERN } from "../shared/api";
-import type { Group, Limit, RecordData, Tracker, UsageEvent } from "./model";
+import type { Group, RecordData, Rolling, Tracker, UsageEvent } from "./model";
 
 const FORMAT = "tally-backup";
 /**
- * 2 added groups, and 3 entries spread over a period (`start`), which older versions would read as
- * single moments. Older files are still read; they just have neither.
+ * 2 added groups, 3 entries spread over a period (`start`), which older versions would read as
+ * single moments, and 4 trackers' goals, which older versions would drop. Older files are still
+ * read; they just have none of these.
  */
-const VERSION = 3;
+const VERSION = 4;
 const MAX_NAME_LENGTH = 200;
 
 type Exported<T extends RecordData> = Omit<T, "type"> & { id: string };
@@ -103,9 +104,14 @@ function toTracker(value: unknown): { id: string; data: Tracker } | null {
     data.groupId = value.groupId;
   }
   if (value.limit !== undefined) {
-    const limit = toLimit(value.limit);
+    const limit = toRolling(value.limit, 0);
     if (!limit) return null;
     data.limit = limit;
+  }
+  if (value.goal !== undefined) {
+    const goal = toRolling(value.goal, Number.MIN_VALUE); // A goal of 0 would always be met.
+    if (!goal) return null;
+    data.goal = goal;
   }
   return { id: value.id, data };
 }
@@ -121,16 +127,17 @@ function toGroup(value: unknown): { id: string; data: Group } | null {
   return { id: value.id, data };
 }
 
-function toLimit(value: unknown): Limit | null {
-  if (!isObject(value) || !isFiniteNumber(value.value) || value.value < 0) return null;
+/** A limit or goal, whose value is `min` or more. */
+function toRolling(value: unknown, min: number): Rolling | null {
+  if (!isObject(value) || !isFiniteNumber(value.value) || value.value < min) return null;
   if (!isFiniteNumber(value.window) || value.window <= 0) return null;
   if (value.unit !== "hour" && value.unit !== "day") return null;
-  const limit: Limit = { value: value.value, window: value.window, unit: value.unit };
+  const rolling: Rolling = { value: value.value, window: value.window, unit: value.unit };
   if (value.since !== undefined) {
     if (typeof value.since !== "string" || !/^\d{4}-\d{2}-\d{2}$/.test(value.since)) return null;
-    limit.since = value.since;
+    rolling.since = value.since;
   }
-  return limit;
+  return rolling;
 }
 
 function toEntry(value: unknown): { id: string; data: UsageEvent } | null {
