@@ -3,7 +3,7 @@
 // An entry spread over a period counts evenly across it: anything that totals a stretch of time
 // (a chart column, today, a limit's window) gets the share of its amount that falls within it.
 
-import { isSpan, type Goal, type Limit, type Rolling, type UsageEvent } from "./model";
+import { isSpan, type Goal, type Limit, type Rolling, type Tracker, type UsageEvent } from "./model";
 
 export type Unit = "hour" | "day" | "week" | "month";
 
@@ -364,6 +364,27 @@ export function goalMilestones(events: UsageEvent[], goal: Goal, now: number): M
   // Totals are compared to 6 decimals (as roundAmount), so under the goal is a millionth less or lower.
   const at = whenTotalAtMost(events, goal, now, goal.value - 1e-6);
   return at === null ? [] : [{ label: "Goal due", at }];
+}
+
+export interface Crossings {
+  /** The limit's status, if saving the entry is what puts the tracker over it. */
+  crossed: LimitStatus | null;
+  /** The goal's status, if saving the entry is what meets it. */
+  met: GoalStatus | null;
+}
+
+/**
+ * What saving `entry` would change, as of `now`: whether it's what puts the tracker over its limit,
+ * and whether it's what meets its goal. `others` is `events` without the entry it replaces, if any.
+ */
+export function crossings(tracker: Tracker, events: UsageEvent[], others: UsageEvent[], entry: UsageEvent, now: number): Crossings {
+  const { limit, goal } = tracker;
+  const limitAfter = limit ? limitStatus(others, limit, now, amountInWindow(entry, limit, now)) : null;
+  const goalAfter = goal ? goalStatus(others, goal, now, amountInWindow(entry, goal, now)) : null;
+  return {
+    crossed: limitAfter?.state === "over" && limitStatus(events, limit, now)?.state !== "over" ? limitAfter : null,
+    met: goalAfter?.state === "met" && goalStatus(events, goal, now)?.state !== "met" ? goalAfter : null,
+  };
 }
 
 /** Avoids float noise like 0.1 + 0.2 = 0.30000000000000004 in sums of user-entered decimals. */

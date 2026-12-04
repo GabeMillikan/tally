@@ -2,7 +2,7 @@ import type { ComponentChildren } from "preact";
 import { useRef, useState } from "preact/hooks";
 import { isSpan, type Tracker, type UsageEvent } from "./model";
 import { deleteEvent, eventsFor, logEvent, restoreEvent, trackers, updateEvent, type WithId } from "./store";
-import { amountInWindow, formatAmount, fromDateTimeInput, limitStatus, parseNumber, roundAmount, toDateTimeInput, type LimitStatus } from "./stats";
+import { crossings, formatAmount, fromDateTimeInput, parseNumber, roundAmount, toDateTimeInput, type Crossings } from "./stats";
 import { Icon, TopBar, announceEntry, entryHaptic, formatDuration, formatEntryTime, formatTime, goBack, now, showToast, useLastSeen } from "./ui";
 
 type Mode = "time" | "period";
@@ -49,11 +49,11 @@ export function NewEntry({ trackerId, amount }: { trackerId: string; amount?: st
   async function save(values: Values) {
     const nowMs = Date.now();
     now.value = nowMs; // So the meter and charts count it right away.
-    const crossed = crossesLimit(tracker!, eventsFor(trackerId), values, nowMs);
-    entryHaptic(crossed);
+    const change = changeOf(tracker!, eventsFor(trackerId), values, nowMs);
+    entryHaptic(change);
     const id = await logEvent(trackerId, values.amount, values.ts, values.start);
     const when = values.start === undefined ? `at ${formatTime(values.ts)}` : `over ${formatDuration(values.ts - values.start)}`;
-    announceEntry(`Logged ${formatAmount(values.amount)} ${when}`, crossed, tracker!.limit, () => void deleteEvent(id));
+    announceEntry(`Logged ${formatAmount(values.amount)} ${when}`, tracker!, change, () => void deleteEvent(id));
     back();
   }
 
@@ -90,10 +90,10 @@ export function EntryEditor({ trackerId, id }: { trackerId: string; id: string }
     if (Object.keys(patch).length) {
       const nowMs = Date.now();
       now.value = nowMs;
-      const crossed = crossesLimit(tracker!, eventsFor(trackerId), values, nowMs, id);
-      entryHaptic(crossed);
+      const change = changeOf(tracker!, eventsFor(trackerId), values, nowMs, id);
+      entryHaptic(change);
       const previous = await updateEvent(id, patch);
-      if (previous) announceEntry("Entry saved", crossed, tracker!.limit, () => void restoreEvent(id, previous));
+      if (previous) announceEntry("Entry saved", tracker!, change, () => void restoreEvent(id, previous));
     }
     back();
   }
@@ -124,7 +124,7 @@ export function EntryEditor({ trackerId, id }: { trackerId: string; id: string }
 function EntryForm(props: {
   tracker: WithId<Tracker>;
   initial: Initial;
-  /** The entry being edited, which the new values replace when checking the limit. */
+  /** The entry being edited, which the new values replace when checking the limit and goal. */
   editing?: string;
   /** When the latest entry ended, for a period "Since last". */
   since?: number;
@@ -160,7 +160,9 @@ function EntryForm(props: {
 
   const values = check();
   const nowMs = now.value;
-  const wouldCross = typeof values === "object" && crossesLimit(tracker, eventsFor(tracker.id), values, nowMs, props.editing) !== null;
+  const change = typeof values === "object" ? changeOf(tracker, eventsFor(tracker.id), values, nowMs, props.editing) : null;
+  const wouldCross = !!change?.crossed;
+  const wouldMeet = !wouldCross && !!change?.met;
 
   async function submit(e: Event) {
     e.preventDefault();
@@ -254,6 +256,12 @@ function EntryForm(props: {
           This would put you over your limit
         </div>
       )}
+      {wouldMeet && (
+        <div class="preview good" role="status">
+          <Icon name="check" />
+          This would meet your goal
+        </div>
+      )}
       {error && <p class="error">{error}</p>}
       <button type="submit" class={`btn primary block ${wouldCross ? "over" : ""}`}>
         {props.submitLabel(amountOk ? formatAmount(amount) : "").trim()}
@@ -277,16 +285,12 @@ function spreadLabel(amount: number | null, length: number): string {
 }
 
 /**
- * The limit's status, if saving `values` (in place of the entry `replacing`, when editing) is what
- * puts the tracker over its limit. Null if it doesn't, or it already was.
+ * Whether saving `values` (in place of the entry `replacing`, when editing) is what puts the tracker
+ * over its limit, or what meets its goal.
  */
-function crossesLimit(tracker: Tracker, events: WithId<UsageEvent>[], values: Values, nowMs: number, replacing?: string): LimitStatus | null {
-  if (!tracker.limit) return null;
+function changeOf(tracker: WithId<Tracker>, events: WithId<UsageEvent>[], values: Values, nowMs: number, replacing?: string): Crossings {
   const others = replacing ? events.filter((e) => e.id !== replacing) : events;
-  const entry: UsageEvent = { type: "event", trackerId: "", ...values };
-  const before = limitStatus(events, tracker.limit, nowMs);
-  const after = limitStatus(others, tracker.limit, nowMs, amountInWindow(entry, tracker.limit, nowMs));
-  return after?.state === "over" && before?.state !== "over" ? after : null;
+  return crossings(tracker, events, others, { type: "event", trackerId: tracker.id, ...values }, nowMs);
 }
 
 function NotFound({ back, what }: { back: () => void; what: "tracker" | "entry" }) {

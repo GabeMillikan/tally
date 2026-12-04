@@ -5,6 +5,7 @@ import {
   amountWithin,
   bucketize,
   bucketizeEvery,
+  crossings,
   dayStart,
   daysBetween,
   periodStart,
@@ -26,7 +27,7 @@ import {
   usualByTimeOfDay,
   whenTotalAtMost,
 } from "../src/client/stats";
-import type { Goal, Limit } from "../src/client/model";
+import type { Goal, Limit, Tracker } from "../src/client/model";
 
 const at = (y: number, m: number, d: number, h = 12) => new Date(y, m - 1, d, h).getTime();
 const ev = (ts: number, amount = 1): UsageEvent => ({ type: "event", trackerId: "t", ts, amount });
@@ -326,6 +327,40 @@ describe("goalMilestones", () => {
     expect(Math.abs(due.at - at(2026, 12, 9, 13))).toBeLessThan(1000);
     expect(goalStatus(events, { ...goal, value: 3 }, due.at)!.state).toBe("short");
     expect(goalStatus(events, { ...goal, value: 3 }, due.at - 60_000)!.state).toBe("met");
+  });
+});
+
+describe("crossings", () => {
+  const tracker: Tracker = {
+    type: "tracker",
+    name: "t",
+    createdAt: 0,
+    limit: { value: 3, window: 1, unit: "day" },
+    goal: { value: 2, window: 1, unit: "day" },
+  };
+  const now = at(2026, 12, 2, 18);
+  const events = [ev(at(2026, 12, 2, 9))];
+
+  it("says when an entry meets the goal or puts the tracker over its limit", () => {
+    expect(crossings(tracker, events, events, ev(now), now)).toEqual({ crossed: null, met: { total: 2, goal: 2, state: "met" } });
+    expect(crossings(tracker, events, events, ev(now, 3), now)).toEqual({
+      crossed: { total: 4, limit: 3, state: "over" },
+      met: { total: 4, goal: 2, state: "met" },
+    });
+    expect(crossings(tracker, events, events, ev(now, 0.5), now)).toEqual({ crossed: null, met: null });
+  });
+
+  it("only when it's that entry that does it", () => {
+    const already = [...events, ev(at(2026, 12, 2, 10), 3)];
+    expect(crossings(tracker, already, already, ev(now), now)).toEqual({ crossed: null, met: null });
+    // Editing the 3 down to 1 leaves it met and no longer over: neither is news.
+    expect(crossings(tracker, already, events, ev(at(2026, 12, 2, 10)), now)).toEqual({ crossed: null, met: null });
+  });
+
+  it("counts only the part of a period within each window", () => {
+    // 2 over the 2 days to now: 1 of it within the past day.
+    expect(crossings(tracker, events, events, span(now - 2 * 86_400_000, now, 2), now).met).toEqual({ total: 2, goal: 2, state: "met" });
+    expect(crossings({ ...tracker, goal: undefined, limit: undefined }, events, events, ev(now, 10), now)).toEqual({ crossed: null, met: null });
   });
 });
 

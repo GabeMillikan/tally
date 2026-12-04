@@ -8,12 +8,15 @@ import {
   addUnits,
   bucketize,
   bucketizeEvery,
+  crossings,
   dayStart,
   daysBetween,
   firstMoment,
   formatAmount,
   historyDay,
   fromDateInput,
+  goalMilestones,
+  goalStatus,
   hourOfDay,
   limitMilestones,
   limitStatus,
@@ -27,9 +30,10 @@ import {
   type Unit,
 } from "./stats";
 import {
+  GoalMeter,
   Icon,
   LimitMeter,
-  LimitTimers,
+  Timers,
   TopBar,
   announceEntry,
   entryHaptic,
@@ -65,7 +69,7 @@ export function TrackerScreen({ id, tab }: { id: string; tab: Tab }) {
   return (
     <div class="screen">
       <TopBar title={tracker.name} back={() => goBack()}>
-        <button class="icon-btn" onClick={() => navigate(`/t/${id}/edit`)} aria-label="Edit tracker and limits">
+        <button class="icon-btn" onClick={() => navigate(`/t/${id}/edit`)} aria-label="Edit tracker, limit and goal">
           <Icon name="gear" />
         </button>
       </TopBar>
@@ -100,11 +104,16 @@ function LogTab({ tracker, events }: { tracker: WithId<Tracker>; events: UsageEv
   const today = sumSince(events, dayStart(nowMs));
   const todayNote = dayStartNote(nowMs);
   const status = limitStatus(events, tracker.limit, nowMs);
-  const preview = valid ? limitStatus(events, tracker.limit, nowMs, amount) : status;
-  const wouldCross = preview?.state === "over" && status?.state !== "over";
+  const goal = goalStatus(events, tracker.goal, nowMs);
+  const change = valid ? crossings(tracker, events, events, { type: "event", trackerId: tracker.id, ts: nowMs, amount }, nowMs) : null;
+  const wouldCross = !!change?.crossed;
+  const wouldMeet = !wouldCross && !!change?.met;
   // When there's no room for the amount, how long until there is (and until the limit is half and fully free).
   const milestones = tracker.limit ? limitMilestones(events, tracker.limit, nowMs, valid ? amount : null) : [];
+  // While the goal is met, when it won't be if nothing more is logged.
+  const goalTimers = tracker.goal ? goalMilestones(events, tracker.goal, nowMs) : [];
   useWakeAt(milestones[0]?.at);
+  useWakeAt(goalTimers[0]?.at);
   const last = events[events.length - 1];
 
   function press(key: string) {
@@ -133,12 +142,10 @@ function LogTab({ tracker, events }: { tracker: WithId<Tracker>; events: UsageEv
     now.value = ts; // So the meter and charts count it right away.
     // Read now, not from the last render: a quick second tap must count the first one.
     const current = eventsFor(tracker.id);
-    const before = limitStatus(current, tracker.limit, ts);
-    const after = limitStatus(current, tracker.limit, ts, logged);
-    const crossed = after?.state === "over" && before?.state !== "over" ? after : null;
-    entryHaptic(crossed);
+    const change = crossings(tracker, current, current, { type: "event", trackerId: tracker.id, ts, amount: logged }, ts);
+    entryHaptic(change);
     const id = await logEvent(tracker.id, logged, ts);
-    announceEntry(`Logged ${formatAmount(logged)}`, crossed, tracker.limit, () => void deleteEvent(id));
+    announceEntry(`Logged ${formatAmount(logged)}`, tracker, change, () => void deleteEvent(id));
   }
 
   return (
@@ -162,7 +169,9 @@ function LogTab({ tracker, events }: { tracker: WithId<Tracker>; events: UsageEv
           <span class="muted small">{last ? `Last ${timeAgo(last.ts, nowMs)}` : "Nothing logged yet"}</span>
         </div>
         {status && <LimitMeter status={status} label={windowLabel(tracker.limit!)} />}
-        <LimitTimers milestones={milestones} nowMs={nowMs} />
+        <Timers milestones={milestones} nowMs={nowMs} label="When your limit frees up" />
+        {goal && <GoalMeter status={goal} label={windowLabel(tracker.goal!)} />}
+        <Timers milestones={goalTimers} nowMs={nowMs} label="When to log again to keep your goal met" />
       </div>
 
       <div class="amount">
@@ -176,6 +185,12 @@ function LogTab({ tracker, events }: { tracker: WithId<Tracker>; events: UsageEv
         <div class="preview" role="status">
           <Icon name="alert" />
           This would put you over your limit
+        </div>
+      )}
+      {wouldMeet && (
+        <div class="preview good" role="status">
+          <Icon name="check" />
+          This would meet your goal
         </div>
       )}
 

@@ -3,8 +3,8 @@
 import { signal } from "@preact/signals";
 import type { ComponentChildren } from "preact";
 import { useEffect, useRef } from "preact/hooks";
-import { isSpan, type Limit, type UsageEvent } from "./model";
-import type { LimitStatus, Milestone } from "./stats";
+import { isSpan, type Rolling, type Tracker, type UsageEvent } from "./model";
+import type { Crossings, GoalStatus, LimitStatus, Milestone } from "./stats";
 import { daysBetween, formatAmount, startOf } from "./stats";
 
 // ---------- Routing (hash based, so the static asset server needs no route config) ----------
@@ -134,7 +134,7 @@ function iosTick(): void {
   iosSwitch.click();
 }
 
-const PATTERNS = { tap: [5], success: [30], warning: [60, 80, 60] } as const;
+const PATTERNS = { tap: [5], success: [30], goal: [20, 60, 20], warning: [60, 80, 60] } as const;
 
 /**
  * Vibrates, where the device can. Call it straight from a tap's handler, before any `await`: both
@@ -154,9 +154,12 @@ export function haptic(kind: keyof typeof PATTERNS): void {
   }
 }
 
-/** The haptic for logging or saving an entry: a warning if it puts the tracker over its limit. */
-export function entryHaptic(crossed: LimitStatus | null): void {
-  haptic(crossed ? "warning" : "success");
+/**
+ * The haptic for logging or saving an entry: a warning if it puts the tracker over its limit, or a
+ * flourish if it meets its goal.
+ */
+export function entryHaptic({ crossed, met }: Crossings): void {
+  haptic(crossed ? "warning" : met ? "goal" : "success");
 }
 
 // ---------- Toast ----------
@@ -164,7 +167,7 @@ export function entryHaptic(crossed: LimitStatus | null): void {
 interface Toast {
   id: number;
   message: string;
-  tone: "default" | "danger";
+  tone: "default" | "danger" | "good";
   action?: { label: string; run: () => void };
 }
 
@@ -182,17 +185,19 @@ export function showToast(message: string, options: { tone?: Toast["tone"]; acti
 
 /**
  * Confirms that an entry was logged or saved, with undo. If that's what put the tracker over its
- * limit (`crossed`), warns about that instead. Doesn't vibrate: that's `entryHaptic`, which has to
- * run before the save's `await`.
+ * limit, warns about that instead; or if it's what met its goal, says so. Doesn't vibrate: that's
+ * `entryHaptic`, which has to run before the save's `await`.
  */
-export function announceEntry(message: string, crossed: LimitStatus | null, limit: Limit | undefined, undo: () => void): void {
+export function announceEntry(message: string, tracker: Tracker, { crossed, met }: Crossings, undo: () => void): void {
   const action = { label: "Undo", run: undo };
-  if (crossed && limit) {
-    showToast(`Over your limit: ${formatAmount(crossed.total)} of ${formatAmount(crossed.limit)} in the ${windowLabel(limit).toLowerCase()}`, {
+  if (crossed && tracker.limit) {
+    showToast(`Over your limit: ${formatAmount(crossed.total)} of ${formatAmount(crossed.limit)} in the ${windowLabel(tracker.limit).toLowerCase()}`, {
       tone: "danger",
       action,
       ms: 8000,
     });
+  } else if (met && tracker.goal) {
+    showToast(`Goal met: ${formatAmount(met.total)} of ${formatAmount(met.goal)} in the ${windowLabel(tracker.goal).toLowerCase()}`, { tone: "good", action });
   } else {
     showToast(message, { action });
   }
@@ -205,6 +210,7 @@ export function ToastView() {
     <div class={`toast ${t.tone}`} role="status" aria-live="polite">
       <span class="msg">
         {t.tone === "danger" && <Icon name="alert" />}
+        {t.tone === "good" && <Icon name="check" />}
         {t.message}
       </span>
       {t.action && (
@@ -238,8 +244,8 @@ export function TopBar(props: { title: string; back?: () => void; children?: Com
 }
 
 /** "Past 24 hours", "Past day", "Past 7 days". */
-export function windowLabel(limit: Limit): string {
-  return limit.window === 1 ? `Past ${limit.unit}` : `Past ${formatAmount(limit.window)} ${limit.unit}s`;
+export function windowLabel(rolling: Rolling): string {
+  return rolling.window === 1 ? `Past ${rolling.unit}` : `Past ${formatAmount(rolling.window)} ${rolling.unit}s`;
 }
 
 export function LimitMeter({ status, label, compact }: { status: LimitStatus; label: string; compact?: boolean }) {
@@ -275,11 +281,42 @@ export function LimitMeter({ status, label, compact }: { status: LimitStatus; la
   );
 }
 
+/** How far a goal's rolling window is from it: "1 to go" while short, "Goal met" once it's reached. */
+export function GoalMeter({ status, label }: { status: GoalStatus; label: string }) {
+  const { total, goal, state } = status;
+  return (
+    <div class={`meter goal ${state}`}>
+      <div class="labels">
+        <span>
+          {label} <strong>{formatAmount(total)}</strong> / {formatAmount(goal)}
+        </span>
+        {state === "met" ? (
+          <span class="status-flag">
+            <Icon name="check" /> Goal met
+          </span>
+        ) : (
+          <span>{formatAmount(goal - total)} to go</span>
+        )}
+      </div>
+      <div
+        class="track"
+        role="meter"
+        aria-valuemin={0}
+        aria-valuemax={goal}
+        aria-valuenow={total}
+        aria-label={`Goal, ${label.toLowerCase()}: ${formatAmount(total)} of ${formatAmount(goal)}`}
+      >
+        <div class="fill" style={{ width: `${Math.min(total / goal, 1) * 100}%` }} />
+      </div>
+    </div>
+  );
+}
+
 /** Countdowns to each milestone, e.g. "Room for 1 / in 1h 5m / 3:40 PM". */
-export function LimitTimers({ milestones, nowMs }: { milestones: Milestone[]; nowMs: number }) {
+export function Timers({ milestones, nowMs, label }: { milestones: Milestone[]; nowMs: number; label: string }) {
   if (milestones.length === 0) return null;
   return (
-    <ul class="timers" aria-label="When your limit frees up">
+    <ul class="timers" aria-label={label}>
       {milestones.map((m) => (
         <li key={m.label} class="timer">
           <span class="label">{m.label}</span>
@@ -370,6 +407,8 @@ const ICONS: Record<string, string> = {
   chevron: "M9 5l7 7-7 7",
   grip: "M9 6h.01 M15 6h.01 M9 12h.01 M15 12h.01 M9 18h.01 M15 18h.01",
   clock: "M21 12a9 9 0 11-18 0 9 9 0 0118 0z M12 7v5l3 3",
+  check: "M5 12.5l4.5 4.5L19 7.5",
+  target: "M21 12a9 9 0 11-18 0 9 9 0 0118 0z M16 12a4 4 0 11-8 0 4 4 0 018 0z M12 12h.01",
 };
 
 export function Icon({ name }: { name: keyof typeof ICONS | string }) {
