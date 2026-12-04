@@ -1,8 +1,8 @@
 import { useRef, useState } from "preact/hooks";
 import type { Group, Tracker } from "./model";
 import { createGroup, createTracker, eventsFor, homeItems, pendingChanges, reorder, syncNow, syncState, trackersIn, type WithId } from "./store";
-import { dayStart, formatAmount, limitMilestones, limitStatus, sumSince } from "./stats";
-import { Icon, LimitMeter, TopBar, formatWait, navigate, now, timeAgo, useWakeAt, windowLabel } from "./ui";
+import { dayStart, formatAmount, goalMilestones, goalStatus, limitMilestones, limitStatus, sumSince } from "./stats";
+import { GoalMeter, Icon, LimitMeter, TopBar, formatWait, navigate, now, timeAgo, useWakeAt, windowLabel } from "./ui";
 
 export function Home() {
   const list = homeItems.value;
@@ -78,8 +78,11 @@ export function TrackerCard({ tracker }: { tracker: WithId<Tracker> }) {
   const events = eventsFor(tracker.id);
   const today = sumSince(events, dayStart(now.value));
   const status = limitStatus(events, tracker.limit, now.value);
-  // With no room for another 1 (the Log screen's default amount), how long until there is.
-  const next = tracker.limit ? limitMilestones(events, tracker.limit, now.value, 1)[0] : undefined;
+  const goal = goalStatus(events, tracker.goal, now.value);
+  // With no room for another 1 (the Log screen's default amount), how long until there is. Otherwise,
+  // while the goal is met, how long until it isn't.
+  const next =
+    (tracker.limit && limitMilestones(events, tracker.limit, now.value, 1)[0]) || (tracker.goal && goalMilestones(events, tracker.goal, now.value)[0]) || undefined;
   useWakeAt(next?.at);
   const last = events[events.length - 1];
   return (
@@ -91,6 +94,7 @@ export function TrackerCard({ tracker }: { tracker: WithId<Tracker> }) {
         </span>
       </div>
       {status && <LimitMeter status={status} label={windowLabel(tracker.limit!)} compact />}
+      {goal && <GoalMeter status={goal} label={windowLabel(tracker.goal!)} />}
       <span class="sub">
         {last ? `Last ${timeAgo(last.ts, now.value)}` : "Nothing logged yet"}
         {next && ` · ${next.label} in ${formatWait(next.at - now.value)}`}
@@ -99,17 +103,26 @@ export function TrackerCard({ tracker }: { tracker: WithId<Tracker> }) {
   );
 }
 
-/** A group on the home screen: how many trackers it has, which was logged last, and any that are over their limit. */
+/**
+ * A group on the home screen: how many trackers it has, which was logged last, and any that are over
+ * their limit or below their goal.
+ */
 function GroupCard({ group }: { group: WithId<Group> }) {
   const list = trackersIn(group.id);
   let last: { name: string; ts: number } | null = null;
   const over: string[] = [];
+  const short: string[] = [];
+  let due: number | undefined; // When the next met goal falls short, so the card updates then.
   for (const tracker of list) {
     const events = eventsFor(tracker.id);
     const latest = events[events.length - 1];
     if (latest && (!last || latest.ts > last.ts)) last = { name: tracker.name, ts: latest.ts };
     if (limitStatus(events, tracker.limit, now.value)?.state === "over") over.push(tracker.name);
+    if (goalStatus(events, tracker.goal, now.value)?.state === "short") short.push(tracker.name);
+    const at = tracker.goal && goalMilestones(events, tracker.goal, now.value)[0]?.at;
+    if (at && (due === undefined || at < due)) due = at;
   }
+  useWakeAt(due);
   const count = `${list.length} tracker${list.length === 1 ? "" : "s"}`;
   return (
     <button class="tracker-card group-card" onClick={() => navigate(`/g/${group.id}`)}>
@@ -121,6 +134,11 @@ function GroupCard({ group }: { group: WithId<Group> }) {
       {over.length > 0 && (
         <span class="sub over">
           <Icon name="alert" /> Over the limit: {over.join(", ")}
+        </span>
+      )}
+      {short.length > 0 && (
+        <span class="sub short">
+          <Icon name="target" /> Below goal: {short.join(", ")}
         </span>
       )}
       <span class="sub">{last ? `${count} · ${last.name} ${timeAgo(last.ts, now.value)}` : count}</span>

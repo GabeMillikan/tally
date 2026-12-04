@@ -477,17 +477,31 @@ p {
   color: var(--text-2);
 }
 
-.tracker-card .sub.over {
+.tracker-card .sub.over,
+.tracker-card .sub.short {
   display: flex;
   align-items: center;
   gap: 6px;
-  color: var(--critical-text);
   font-weight: 600;
 }
 
-.tracker-card .sub.over .icon {
+.tracker-card .sub.over {
+  color: var(--critical-text);
+}
+
+.tracker-card .sub.short {
+  color: var(--text);
+}
+
+.tracker-card .sub.over .icon,
+.tracker-card .sub.short .icon {
+  flex: none;
   width: 16px;
   height: 16px;
+}
+
+.tracker-card .sub.short .icon {
+  color: var(--text-2);
 }
 
 .reorder-row > .icon {
