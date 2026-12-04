@@ -1,6 +1,6 @@
 # Tally
 
-A small, mobile-first PWA for tracking usage of things you want to cut back on (cigarettes, drinks, anything), with limits and warnings. Data is end-to-end encrypted: the server stores only ciphertext.
+A small, mobile-first PWA for tracking usage of things you want to cut back on (cigarettes, drinks, anything) or keep up with (water, workouts), with limits, goals and warnings. Data is end-to-end encrypted: the server stores only ciphertext.
 
 Runs entirely on the Cloudflare free tier: one Worker (API + static assets) and one D1 database.
 
@@ -11,7 +11,8 @@ Runs entirely on the Cloudflare free tier: one Worker (API + static assets) and 
 - Groups, for keeping related trackers together (e.g. a "Gym" group with a tracker per muscle group). A group is one card on the home screen that opens to its trackers, and shows which was logged last and any that are over their limit. Make trackers inside a group, or move one in or out from its settings. Deleting a group keeps its trackers, which go back on the home screen.
 - The app always opens on the home screen, including when you come back to it from the background.
 - An optional rolling limit per tracker: at most N within the last X hours or days (e.g. "10 in any 24 hours"), counted back from right now rather than from midnight. A meter shows progress, the Log button warns you before you cross the limit, and you get an alert when you do. When there isn't room for the amount you're about to log, countdowns show when there will be, and when half and all of the limit free up; tracker cards show the first of these.
-- Trends: hourly, daily, weekly and monthly totals, plus a time-of-day breakdown. The hourly chart shows the last 24 hours against what's usual for each hour, and today so far against what's usual by this time of day; the others have rolling averages. The limit line is drawn when the limit's window matches the chart's columns (1 hour on the hourly chart, 24 hours on the daily one, 7 days on the weekly one).
+- An optional rolling goal per tracker, the other way round: at least N within the last X hours or days (e.g. "1 in any 7 days" for each muscle group in a Gym group), also counted back from right now. A meter shows how much is left to go, the Log screen says when an amount would meet it, and you're told when it does. While it's met, a countdown shows when it's due again (when it won't be met if nothing more is logged), and tracker cards show it too. Group cards list any trackers that are below their goal. A tracker can have both a limit and a goal, as long as the goal can be met without going over the limit.
+- Trends: hourly, daily, weekly and monthly totals, plus a time-of-day breakdown. The hourly chart shows the last 24 hours against what's usual for each hour, and today so far against what's usual by this time of day; the others have rolling averages. The limit and goal lines are drawn when their window matches the chart's columns (1 hour on the hourly chart, 24 hours on the daily one, 7 days on the weekly one). Changes are green when they're in the direction you want: less for a tracker with a limit, more for one with only a goal.
 - History, with editing (amount, time, or period), delete and undo. Its days run until 4am, so a late night is listed under the evening it began.
 - Offline-first. Entries are saved on the device and sync when online.
 - No username, password or email. Creating an account suggests an **account key** (like `7KQ2-M9XD-AB0C-DEFG-HJ1K-MNPQ`) that you save in your password manager, and signing in is filling in that one field. If the password manager swaps in its own suggested password (Safari's "Use Strong Password"), that becomes the key instead; any key of 15+ characters is accepted. It can't be recovered or reset (see below).
@@ -40,7 +41,7 @@ Create an account on the sign-in screen; local accounts live in the local D1 dat
 
 ```sh
 npm run check   # typecheck client + worker
-npm test        # unit tests (crypto, backups, stats, limits)
+npm test        # unit tests (crypto, backups, stats, limits, goals)
 ```
 
 ## Deploy

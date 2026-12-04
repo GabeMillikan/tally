@@ -54,7 +54,7 @@ function Gate() {
       <img class="logo" src="/icons/icon-192.png" alt="" />
       <div class="stack">
         <h1>Tally</h1>
-        <p class="lede">Keep count of the things you want to cut back on. Set limits, watch your trends, and taper off at your own pace.</p>
+        <p class="lede">Keep count of the things you want to cut back on, or keep up with. Set limits and goals, watch your trends, and change at your own pace.</p>
       </div>
       <SignInForm />
       <button class="btn ghost" onClick={() => setCreating(true)}>

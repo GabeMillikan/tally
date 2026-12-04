@@ -1,7 +1,7 @@
 {
   "name": "Tally",
   "short_name": "Tally",
-  "description": "Track usage, set limits, and taper off. End-to-end encrypted.",
+  "description": "Track usage, set limits and goals, and change at your own pace. End-to-end encrypted.",
   "start_url": "/",
   "scope": "/",
   "display": "standalone",
