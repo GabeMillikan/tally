@@ -1,2 +1,2 @@
-/** Short git commit hash the client was built from (with "-dirty" if the tree had changes). */
-declare const __COMMIT__: string;
+/** When the client was built (ms since the epoch), shown in Settings as the release time. */
+declare const __BUILT_AT__: number;

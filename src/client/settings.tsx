@@ -27,7 +27,7 @@ export function Settings() {
           </div>
         </section>
         <p class="small muted" style={{ textAlign: "center" }}>
-          Version {__COMMIT__}
+          Released {new Date(__BUILT_AT__).toLocaleString(undefined, { dateStyle: "medium", timeStyle: "short" })}
         </p>
       </main>
     </div>

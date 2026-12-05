@@ -1,5 +1,5 @@
-// The version id shown in the app: the short commit hash, plus "-dirty" if the tree has
-// uncommitted changes. Imported by vite.config.ts; run directly to print it.
+// The deployed commit: the short hash, plus "-dirty" if the tree has uncommitted changes.
+// Printed at the end of `npm run deploy` so the Actions log says what went out.
 import { execSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
 
