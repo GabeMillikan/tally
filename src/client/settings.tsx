@@ -2,7 +2,7 @@ import { useRef, useState } from "preact/hooks";
 import { BackupError, parseBackup, type ParsedBackup } from "./backup";
 import { DAY_START_HOURS, DEFAULT_DAY_START_HOUR, dayStartHour, toDateInput } from "./stats";
 import { deleteAccount, exportBackup, importBackup, pendingChanges, signOut, syncNow, syncState, updateSettings } from "./store";
-import { TopBar, goBack, navigate, showToast } from "./ui";
+import { TopBar, checkForUpdate, formatRelease, goBack, navigate, reloadToUpdate, showToast } from "./ui";
 
 export function Settings() {
   return (
@@ -26,10 +26,42 @@ export function Settings() {
             </p>
           </div>
         </section>
-        <p class="small muted" style={{ textAlign: "center" }}>
-          Released {new Date(__BUILT_AT__).toLocaleString(undefined, { dateStyle: "medium", timeStyle: "short" })}
-        </p>
+        <ReleaseSection />
       </main>
+    </div>
+  );
+}
+
+/** When this build was released, and a way to get a newer one without closing the app. */
+function ReleaseSection() {
+  const [state, setState] = useState<"idle" | "checking" | "latest" | "updating">("idle");
+  const timer = useRef<ReturnType<typeof setTimeout>>(undefined);
+
+  async function check() {
+    clearTimeout(timer.current);
+    setState("checking");
+    // Long enough to see that it did something, even when the answer comes back at once.
+    const [result] = await Promise.all([checkForUpdate(), new Promise((r) => setTimeout(r, 600))]);
+    if (result === "updating") {
+      setState("updating");
+      reloadToUpdate();
+    } else if (result === "latest") {
+      setState("latest");
+      showToast("You're on the latest version", { tone: "good" });
+      timer.current = setTimeout(() => setState("idle"), 4000);
+    } else {
+      setState("idle");
+      showToast("Couldn't check for updates. Check your connection.", { tone: "danger" });
+    }
+  }
+
+  const label = { idle: "Check for updates", checking: "Checking…", latest: "Up to date ✓", updating: "Updating…" }[state];
+  return (
+    <div class="stack" style={{ alignItems: "center", textAlign: "center" }}>
+      <p class="small muted">Released {formatRelease(__BUILT_AT__)}</p>
+      <button class="btn" onClick={() => void check()} disabled={state === "checking" || state === "updating"}>
+        {label}
+      </button>
     </div>
   );
 }

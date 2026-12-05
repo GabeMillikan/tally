@@ -1,7 +1,7 @@
 import { render } from "preact";
 import { App } from "./app";
 import { boot } from "./store";
-import { showToast } from "./ui";
+import { announceUpdate, showToast } from "./ui";
 import "./styles.css";
 
 // Saves are fire-and-forget from the UI, so a failed one (storage full, or closed by the browser)
@@ -12,6 +12,7 @@ addEventListener("unhandledrejection", (e) => {
 });
 
 render(<App />, document.getElementById("app")!);
+announceUpdate();
 boot().catch((err) => {
   console.error(err);
   showToast("Couldn't open this device's storage. Close and reopen the app.", { tone: "danger", ms: 3_600_000 });

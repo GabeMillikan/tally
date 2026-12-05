@@ -76,14 +76,46 @@ export function goBack(fallback = "/"): void {
 
 /** Reloads if a new version was deployed since this page loaded, since an installed app can stay open for days. */
 async function reloadIfUpdated(): Promise<void> {
+  if ((await checkForUpdate()) === "updating") reloadToUpdate();
+}
+
+/**
+ * Asks the server whether a newer build than this page's is out. "updating" means there is one,
+ * and the service worker has been told to fetch its new version too; call `reloadToUpdate` next.
+ */
+export async function checkForUpdate(): Promise<"updating" | "latest" | "offline"> {
   const script = document.querySelector('script[type="module"][src]')?.getAttribute("src");
-  if (!script) return;
   try {
     const response = await fetch("/", { cache: "no-store" });
-    if (response.ok && !(await response.text()).includes(script)) location.reload();
+    if (!response.ok) return "offline";
+    if (script && (await response.text()).includes(script)) return "latest";
+    await (await navigator.serviceWorker?.getRegistration())?.update().catch(() => {});
+    return "updating";
   } catch {
-    // Offline: check next time.
+    return "offline";
   }
+}
+
+const UPDATED_FROM = "tally-updated-from";
+
+/** Reloads into the new build, which then says it was updated (see `announceUpdate`). */
+export function reloadToUpdate(): void {
+  sessionStorage.setItem(UPDATED_FROM, String(__BUILT_AT__));
+  location.reload();
+}
+
+/** After `reloadToUpdate`, confirms which build is now running, or says the reload didn't get a newer one. */
+export function announceUpdate(): void {
+  const from = sessionStorage.getItem(UPDATED_FROM);
+  if (from === null) return;
+  sessionStorage.removeItem(UPDATED_FROM);
+  if (Number(from) < __BUILT_AT__) showToast(`Updated to the version released ${formatRelease(__BUILT_AT__)}`, { tone: "good" });
+  else showToast("Couldn't load the update. Close and reopen the app.", { tone: "danger", ms: 8000 });
+}
+
+/** A build time in the viewer's locale and time zone, e.g. "Dec 4, 2026, 7:17 PM". */
+export function formatRelease(ms: number): string {
+  return new Date(ms).toLocaleString(undefined, { dateStyle: "medium", timeStyle: "short" });
 }
 
 /**
