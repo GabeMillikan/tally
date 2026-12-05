@@ -196,6 +196,19 @@ p {
   color: var(--critical-text);
 }
 
+/* See `HapticTap`: a see-through layer over its button, so the tap lands on it. */
+.haptic-tap {
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
+  -webkit-tap-highlight-color: transparent;
+}
+
+.btn,
+.numpad button {
+  position: relative;
+}
+
 .btn.block {
   width: 100%;
 }

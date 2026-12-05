@@ -39,6 +39,7 @@ import {
   TopBar,
   announceEntry,
   entryHaptic,
+  HapticTap,
   haptic,
   formatDate,
   formatEntryTime,
@@ -200,6 +201,7 @@ function LogTab({ tracker, events }: { tracker: WithId<Tracker>; events: UsageEv
         {["7", "8", "9", "4", "5", "6", "1", "2", "3", ".", "0", "back"].map((key) => (
           <button key={key} onClick={() => press(key)} aria-label={key === "back" ? "Backspace" : key === "." ? "Decimal point" : key}>
             {key === "back" ? <Icon name="backspace" /> : key}
+            <HapticTap />
           </button>
         ))}
       </div>
@@ -216,6 +218,7 @@ function LogTab({ tracker, events }: { tracker: WithId<Tracker>; events: UsageEv
         </button>
         <button class={`btn primary block log-btn ${wouldCross ? "over" : ""}`} onClick={log} disabled={!valid}>
           Log {valid ? formatAmount(amount) : ""}
+          {valid && <HapticTap />}
         </button>
       </div>
     </main>
