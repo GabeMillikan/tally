@@ -115,9 +115,41 @@ export function useWakeAt(at: number | null | undefined): void {
 
 // ---------- Haptics ----------
 
+// iOS has no `navigator.vibrate`. Safari (17.4+) ticks when a `<input switch>` is toggled, but
+// since iOS 26.5 only when a real tap toggles it: a script's `label.click()` is silent. So the
+// buttons that should tick carry a `HapticTap`, a see-through label for this one shared switch,
+// laid over the button so the finger lands on it. The tap still reaches the button as usual.
+const SWITCH_ID = "haptic-switch";
+const iosHaptics = typeof navigator.vibrate !== "function";
+let tappedAt = -Infinity;
+
+function hapticSwitch(): void {
+  if (document.getElementById(SWITCH_ID)) return;
+  const input = document.createElement("input");
+  input.type = "checkbox";
+  input.setAttribute("switch", "");
+  input.id = SWITCH_ID;
+  input.tabIndex = -1;
+  input.setAttribute("aria-hidden", "true");
+  // Rendered, not `display: none`, so Safari draws (and ticks) the switch; just never seen or hit.
+  input.style.cssText = "position:fixed;top:0;left:0;opacity:0;pointer-events:none;z-index:-1;margin:0";
+  document.body.append(input);
+}
+
+/**
+ * Put inside a button that calls `haptic`, as its last child, to make it tick on iPhones. Renders
+ * nothing where `navigator.vibrate` works. Leave it out while the button is disabled.
+ */
+export function HapticTap() {
+  if (!iosHaptics) return null;
+  hapticSwitch();
+  // A label's activation toggles its switch: that's the tick. Its click then bubbles to the button.
+  return <label for={SWITCH_ID} class="haptic-tap" aria-hidden="true" onClick={() => (tappedAt = performance.now())} />;
+}
+
 let iosSwitch: HTMLLabelElement | undefined;
 
-/** One tick on iOS, which has no `navigator.vibrate`: Safari (17.4+) gives one when a switch is toggled. */
+/** One tick on iOS before 26.5, for buttons without a `HapticTap`: there a script can toggle a switch. */
 function iosTick(): void {
   if (!iosSwitch) {
     iosSwitch = document.createElement("label");
@@ -145,6 +177,8 @@ export function haptic(kind: keyof typeof PATTERNS): void {
     navigator.vibrate(pattern as unknown as number[]);
     return;
   }
+  // This tap already ticked, through the `HapticTap` it landed on.
+  if (performance.now() - tappedAt < 100) return;
   // iOS ticks are all alike, so a pattern becomes that many ticks.
   const pulses = Math.ceil(pattern.length / 2);
   for (let i = 0; i < pulses; i++) {
