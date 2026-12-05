@@ -261,8 +261,22 @@ const COLUMNS: Record<Range, Partial<Record<Grouping, number>>> = {
   "1Y": { week: 52, month: 12 },
 };
 
-/** What a range is grouped by when it's picked and the current grouping isn't one it offers. */
+/** What a range is grouped by on a tie in closestGrouping. */
 const DEFAULT_GROUPING: Record<Range, Grouping> = { "1H": "1m", "1D": "hour", "1W": "day", "1M": "day", "3M": "week", "6M": "week", "1Y": "month" };
+
+/**
+ * The grouping of `range` whose column count is closest to `columns` (by ratio, so 12 is as far from
+ * 24 as 48 is), keeping the bars about as wide as before. Ties go to the range's default.
+ */
+function closestGrouping(range: Range, columns: number): Grouping {
+  let best = DEFAULT_GROUPING[range];
+  let bestDistance = Math.abs(Math.log(COLUMNS[range][best]! / columns));
+  for (const [g, count] of Object.entries(COLUMNS[range]) as [Grouping, number][]) {
+    const distance = Math.abs(Math.log(count / columns));
+    if (distance < bestDistance - 1e-9) [best, bestDistance] = [g, distance];
+  }
+  return best;
+}
 
 /** Periods in the rolling average and the tiles' comparison, per unit. */
 const AVG_WINDOW: Record<Exclude<Unit, "hour">, number> = { day: 7, week: 4, month: 3 };
@@ -285,7 +299,7 @@ function TrendsTab({ tracker, events }: { tracker: WithId<Tracker>; events: Usag
   const [grouping, setGrouping] = useState<Grouping>("day");
   const pickRange = (r: Range) => {
     setRange(r);
-    if (COLUMNS[r][grouping] === undefined) setGrouping(DEFAULT_GROUPING[r]);
+    setGrouping(closestGrouping(r, COLUMNS[range][grouping]!));
   };
   const nowMs = now.value;
   const dataStart = Math.min(tracker.createdAt, firstMoment(events));
