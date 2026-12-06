@@ -1,7 +1,7 @@
 import { useRef, useState } from "preact/hooks";
 import type { Group, Tracker } from "./model";
 import { createGroup, createTracker, eventsFor, homeItems, pendingChanges, reorder, syncNow, syncState, trackersIn, type WithId } from "./store";
-import { dayStart, formatAmount, goalMilestones, goalStatus, lastLogged, limitMilestones, limitStatus, totalSoFar } from "./stats";
+import { dayStart, formatAmount, goalStatus, lastLogged, limitStatus, nextGoalDue, roomFor, totalSoFar } from "./stats";
 import { GoalMeter, Icon, LimitMeter, TopBar, formatWait, navigate, now, timeAgo, useWakeAt, windowLabel } from "./ui";
 
 export function Home() {
@@ -77,12 +77,11 @@ export function Home() {
 export function TrackerCard({ tracker }: { tracker: WithId<Tracker> }) {
   const events = eventsFor(tracker.id);
   const today = totalSoFar(events, dayStart(now.value), now.value);
-  const status = limitStatus(events, tracker.limit, now.value);
-  const goal = goalStatus(events, tracker.goal, now.value);
-  // With no room for another 1 (the Log screen's default amount), how long until there is. Otherwise,
-  // while the goal is met, how long until it isn't.
-  const next =
-    (tracker.limit && limitMilestones(events, tracker.limit, now.value, 1)[0]) || (tracker.goal && goalMilestones(events, tracker.goal, now.value)[0]) || undefined;
+  const limits = tracker.limits ?? [];
+  const goals = tracker.goals ?? [];
+  // With no room for another 1 (the Log screen's default amount) under every limit, how long until
+  // there is. Otherwise, while goals are met, how long until the first isn't.
+  const next = roomFor(events, limits, now.value, 1) ?? nextGoalDue(events, goals, now.value) ?? undefined;
   useWakeAt(next?.at);
   const last = lastLogged(events, now.value);
   return (
@@ -93,9 +92,13 @@ export function TrackerCard({ tracker }: { tracker: WithId<Tracker> }) {
           {formatAmount(today)}
         </span>
       </div>
-      {/* With a goal's meter below it, "N left" says which is the limit. */}
-      {status && <LimitMeter status={status} label={windowLabel(tracker.limit!)} compact={!goal} />}
-      {goal && <GoalMeter status={goal} label={windowLabel(tracker.goal!)} />}
+      {/* With another meter below it, "N left" says which is the limit and how much room each has. */}
+      {limits.map((limit, i) => (
+        <LimitMeter key={`l${i}`} status={limitStatus(events, limit, now.value)!} label={windowLabel(limit)} compact={limits.length + goals.length === 1} />
+      ))}
+      {goals.map((goal, i) => (
+        <GoalMeter key={`g${i}`} status={goalStatus(events, goal, now.value)!} label={windowLabel(goal)} />
+      ))}
       <span class="sub">
         {last !== null ? `Last ${timeAgo(last, now.value)}` : "Nothing logged yet"}
         {next && ` · ${next.label} in ${formatWait(next.at - now.value)}`}
@@ -106,7 +109,7 @@ export function TrackerCard({ tracker }: { tracker: WithId<Tracker> }) {
 
 /**
  * A group on the home screen: how many trackers it has, which was logged last, and any that are over
- * their limit or below their goal.
+ * a limit or below a goal.
  */
 function GroupCard({ group }: { group: WithId<Group> }) {
   const list = trackersIn(group.id);
@@ -118,9 +121,9 @@ function GroupCard({ group }: { group: WithId<Group> }) {
     const events = eventsFor(tracker.id);
     const latest = lastLogged(events, now.value);
     if (latest !== null && (!last || latest > last.ts)) last = { name: tracker.name, ts: latest };
-    if (limitStatus(events, tracker.limit, now.value)?.state === "over") over.push(tracker.name);
-    if (goalStatus(events, tracker.goal, now.value)?.state === "short") short.push(tracker.name);
-    const at = tracker.goal && goalMilestones(events, tracker.goal, now.value)[0]?.at;
+    if ((tracker.limits ?? []).some((limit) => limitStatus(events, limit, now.value)?.state === "over")) over.push(tracker.name);
+    if ((tracker.goals ?? []).some((goal) => goalStatus(events, goal, now.value)?.state === "short")) short.push(tracker.name);
+    const at = nextGoalDue(events, tracker.goals ?? [], now.value)?.at;
     if (at && (due === undefined || at < due)) due = at;
   }
   useWakeAt(due);

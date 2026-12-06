@@ -23,7 +23,13 @@ export interface Tracker {
   createdAt: number;
   /** Position on the home screen, or within its group. Trackers without one go last, oldest first. */
   order?: number;
+  /** Its limits, all of which apply at once (e.g. 2 in any 4 hours and 6 in any 24 hours). */
+  limits?: Limit[];
+  /** Its goals, all of which apply at once. */
+  goals?: Goal[];
+  /** From before a tracker could have more than one: its only limit. Read into `limits` by normalizeTracker. */
   limit?: Limit;
+  /** From before a tracker could have more than one: its only goal. Read into `goals` by normalizeTracker. */
   goal?: Goal;
   /** The group it's in. If that group doesn't exist (e.g. it was deleted), the tracker is on the home screen. */
   groupId?: string;
@@ -61,6 +67,22 @@ export interface Settings {
 export const SETTINGS_ID = "settings";
 
 export type RecordData = Tracker | Group | UsageEvent | Settings;
+
+/**
+ * A tracker in the current shape: a single `limit` or `goal` saved by an older version moves into
+ * `limits` or `goals` (after any already there), and empty lists are left out.
+ */
+export function normalizeTracker<T extends Tracker>(tracker: T): T {
+  const { limit, goal, ...rest } = tracker;
+  const limits = [...(tracker.limits ?? []), ...(limit ? [limit] : [])];
+  const goals = [...(tracker.goals ?? []), ...(goal ? [goal] : [])];
+  const result = { ...rest } as T;
+  delete result.limits;
+  delete result.goals;
+  if (limits.length) result.limits = limits;
+  if (goals.length) result.goals = goals;
+  return result;
+}
 
 export function isTracker(value: unknown): value is Tracker {
   return typeof value === "object" && value !== null && (value as Tracker).type === "tracker";

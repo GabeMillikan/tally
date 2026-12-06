@@ -22,6 +22,8 @@ import {
   lastLogged,
   limitMilestones,
   limitStatus,
+  nextGoalDue,
+  roomFor,
   parseNumber,
   rollingAverage,
   startOf,
@@ -32,7 +34,7 @@ import {
   usualByTimeOfDay,
   whenTotalAtMost,
 } from "../src/client/stats";
-import type { Goal, Limit, Tracker } from "../src/client/model";
+import { normalizeTracker, type Goal, type Limit, type Tracker } from "../src/client/model";
 
 const at = (y: number, m: number, d: number, h = 12) => new Date(y, m - 1, d, h).getTime();
 const ev = (ts: number, amount = 1): UsageEvent => ({ type: "event", trackerId: "t", ts, amount });
@@ -377,21 +379,17 @@ describe("goalMilestones", () => {
 });
 
 describe("crossings", () => {
-  const tracker: Tracker = {
-    type: "tracker",
-    name: "t",
-    createdAt: 0,
-    limit: { value: 3, window: 1, unit: "day" },
-    goal: { value: 2, window: 1, unit: "day" },
-  };
+  const limit: Limit = { value: 3, window: 1, unit: "day" };
+  const goal: Goal = { value: 2, window: 1, unit: "day" };
+  const tracker: Tracker = { type: "tracker", name: "t", createdAt: 0, limits: [limit], goals: [goal] };
   const now = at(2026, 12, 2, 18);
   const events = [ev(at(2026, 12, 2, 9))];
 
-  it("says when an entry meets the goal or puts the tracker over its limit", () => {
-    expect(crossings(tracker, events, events, ev(now), now)).toEqual({ crossed: null, met: { total: 2, goal: 2, state: "met" } });
+  it("says when an entry meets a goal or puts the tracker over a limit", () => {
+    expect(crossings(tracker, events, events, ev(now), now)).toEqual({ crossed: null, met: { goal, status: { total: 2, goal: 2, state: "met" } } });
     expect(crossings(tracker, events, events, ev(now, 3), now)).toEqual({
-      crossed: { total: 4, limit: 3, state: "over" },
-      met: { total: 4, goal: 2, state: "met" },
+      crossed: { limit, status: { total: 4, limit: 3, state: "over" } },
+      met: { goal, status: { total: 4, goal: 2, state: "met" } },
     });
     expect(crossings(tracker, events, events, ev(now, 0.5), now)).toEqual({ crossed: null, met: null });
   });
@@ -405,8 +403,69 @@ describe("crossings", () => {
 
   it("counts only the part of a period within each window", () => {
     // 2 over the 2 days to now: 1 of it within the past day.
-    expect(crossings(tracker, events, events, span(now - 2 * 86_400_000, now, 2), now).met).toEqual({ total: 2, goal: 2, state: "met" });
-    expect(crossings({ ...tracker, goal: undefined, limit: undefined }, events, events, ev(now, 10), now)).toEqual({ crossed: null, met: null });
+    expect(crossings(tracker, events, events, span(now - 2 * 86_400_000, now, 2), now).met?.status).toEqual({ total: 2, goal: 2, state: "met" });
+    expect(crossings({ ...tracker, goals: undefined, limits: undefined }, events, events, ev(now, 10), now)).toEqual({ crossed: null, met: null });
+  });
+
+  it("checks every limit and goal, and says which one", () => {
+    // Less than 2 in 4 hours and 6 in 24 hours; 1 this afternoon and 4 this morning.
+    const short: Limit = { value: 2, window: 4, unit: "hour" };
+    const long: Limit = { value: 6, window: 24, unit: "hour" };
+    const both: Tracker = { type: "tracker", name: "t", createdAt: 0, limits: [short, long] };
+    const logged = [ev(at(2026, 12, 2, 9), 4), ev(at(2026, 12, 2, 17))];
+    // 1 more fits both: 2 of 2 in 4 hours, 6 of 6 in 24.
+    expect(crossings(both, logged, logged, ev(now), now).crossed).toBeNull();
+    // 2 more is over the 4-hour limit (and the day's).
+    expect(crossings(both, logged, logged, ev(now, 2), now).crossed).toEqual({ limit: short, status: { total: 3, limit: 2, state: "over" } });
+    // Late at night the 4-hour window is clear, but the day's isn't.
+    const later = at(2026, 12, 2, 23);
+    expect(crossings(both, logged, logged, ev(later, 2), later).crossed).toEqual({ limit: long, status: { total: 7, limit: 6, state: "over" } });
+
+    const goals: Tracker = { type: "tracker", name: "t", createdAt: 0, goals: [{ value: 1, window: 2, unit: "hour" }, goal] };
+    // 1 now meets both the 2-hour goal and the day's: it says the first.
+    expect(crossings(goals, events, events, ev(now), now).met?.goal).toEqual(goals.goals![0]);
+  });
+});
+
+describe("roomFor", () => {
+  const short: Limit = { value: 2, window: 4, unit: "hour" };
+  const long: Limit = { value: 6, window: 24, unit: "hour" };
+  const now = at(2026, 12, 2, 18);
+
+  it("is when there's room under every limit", () => {
+    // 4 at 9am and 2 at 5pm: the 4-hour limit has room at 9:00:01pm, but the day's not until 9am tomorrow.
+    const events = [ev(at(2026, 12, 2, 9), 4), ev(at(2026, 12, 2, 17), 2)];
+    expect(roomFor(events, [short], now, 1)).toEqual({ label: "Room for 1", at: at(2026, 12, 2, 21) + 1 });
+    expect(roomFor(events, [short, long], now, 1)).toEqual({ label: "Room for 1", at: at(2026, 12, 3, 9) + 1 });
+  });
+
+  it("is null when it fits now, with no limits, or never will", () => {
+    expect(roomFor([ev(at(2026, 12, 2, 17))], [short, long], now, 1)).toBeNull();
+    expect(roomFor([ev(at(2026, 12, 2, 17), 9)], [], now, 1)).toBeNull();
+    expect(roomFor([ev(at(2026, 12, 2, 17), 9)], [short], now, 3)).toBeNull();
+  });
+});
+
+describe("nextGoalDue", () => {
+  it("is when the first met goal falls short", () => {
+    const now = at(2026, 12, 2, 18);
+    const events = [ev(at(2026, 12, 2, 9)), ev(at(2026, 12, 2, 17))];
+    const hourly: Goal = { value: 1, window: 4, unit: "hour" };
+    const daily: Goal = { value: 2, window: 1, unit: "day" };
+    expect(nextGoalDue(events, [daily, hourly], now)).toEqual({ label: "Goal due", at: at(2026, 12, 2, 21) + 1 });
+    expect(nextGoalDue(events, [{ ...hourly, value: 5 }], now)).toBeNull(); // Not met
+    expect(nextGoalDue(events, [], now)).toBeNull();
+  });
+});
+
+describe("normalizeTracker", () => {
+  it("moves an older single limit and goal into the lists", () => {
+    const limit: Limit = { value: 3, window: 1, unit: "day" };
+    const goal: Goal = { value: 1, window: 1, unit: "day" };
+    const old: Tracker = { type: "tracker", name: "t", createdAt: 0, limit, goal };
+    expect(normalizeTracker(old)).toEqual({ type: "tracker", name: "t", createdAt: 0, limits: [limit], goals: [goal] });
+    expect(normalizeTracker({ ...old, limits: [{ ...limit, value: 5 }] }).limits).toEqual([{ ...limit, value: 5 }, limit]);
+    expect(normalizeTracker({ type: "tracker", name: "t", createdAt: 0, limits: [], goals: undefined })).toEqual({ type: "tracker", name: "t", createdAt: 0 });
   });
 });
 

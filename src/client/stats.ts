@@ -423,24 +423,60 @@ export function goalMilestones(events: UsageEvent[], goal: Goal, now: number): M
 }
 
 export interface Crossings {
-  /** The limit's status, if saving the entry is what puts the tracker over it. */
-  crossed: LimitStatus | null;
-  /** The goal's status, if saving the entry is what meets it. */
-  met: GoalStatus | null;
+  /** The limit that saving the entry is what puts the tracker over, and its status then. */
+  crossed: { limit: Limit; status: LimitStatus } | null;
+  /** The goal that saving the entry is what meets, and its status then. */
+  met: { goal: Goal; status: GoalStatus } | null;
 }
 
 /**
- * What saving `entry` would change, as of `now`: whether it's what puts the tracker over its limit,
- * and whether it's what meets its goal. `others` is `events` without the entry it replaces, if any.
+ * What saving `entry` would change, as of `now`: whether it's what puts the tracker over one of its
+ * limits, and whether it's what meets one of its goals (the first of each, if it does that to more
+ * than one). `others` is `events` without the entry it replaces, if any.
  */
 export function crossings(tracker: Tracker, events: UsageEvent[], others: UsageEvent[], entry: UsageEvent, now: number): Crossings {
-  const { limit, goal } = tracker;
-  const limitAfter = limit ? limitStatus(others, limit, now, amountInWindow(entry, limit, now)) : null;
-  const goalAfter = goal ? goalStatus(others, goal, now, amountInWindow(entry, goal, now)) : null;
-  return {
-    crossed: limitAfter?.state === "over" && limitStatus(events, limit, now)?.state !== "over" ? limitAfter : null,
-    met: goalAfter?.state === "met" && goalStatus(events, goal, now)?.state !== "met" ? goalAfter : null,
-  };
+  let crossed: Crossings["crossed"] = null;
+  for (const limit of tracker.limits ?? []) {
+    const after = limitStatus(others, limit, now, amountInWindow(entry, limit, now));
+    if (after?.state === "over" && limitStatus(events, limit, now)?.state !== "over") {
+      crossed = { limit, status: after };
+      break;
+    }
+  }
+  let met: Crossings["met"] = null;
+  for (const goal of tracker.goals ?? []) {
+    const after = goalStatus(others, goal, now, amountInWindow(entry, goal, now));
+    if (after?.state === "met" && goalStatus(events, goal, now)?.state !== "met") {
+      met = { goal, status: after };
+      break;
+    }
+  }
+  return { crossed, met };
+}
+
+/**
+ * With no room for `amount` under every limit, the first moment there will be, if nothing more is
+ * logged: the latest of the limits' own "Room for" times. Null if it fits now (or with no limits).
+ */
+export function roomFor(events: UsageEvent[], limits: Limit[], now: number, amount: number): Milestone | null {
+  let at: number | null = null;
+  for (const limit of limits) {
+    if (limitStatus(events, limit, now, amount)?.state !== "over") continue;
+    const when = whenTotalAtMost(events, limit, now, limit.value - amount);
+    if (when === null) return null; // More than the limit allows: never.
+    at = Math.max(at ?? when, when);
+  }
+  return at === null || at <= now ? null : { label: `Room for ${formatAmount(amount)}`, at };
+}
+
+/** While goals are met, the first moment one of them falls short, if nothing more is logged. Null with none met. */
+export function nextGoalDue(events: UsageEvent[], goals: Goal[], now: number): Milestone | null {
+  let next: Milestone | null = null;
+  for (const goal of goals) {
+    const due = goalMilestones(events, goal, now)[0];
+    if (due && (!next || due.at < next.at)) next = due;
+  }
+  return next;
 }
 
 /** Avoids float noise like 0.1 + 0.2 = 0.30000000000000004 in sums of user-entered decimals. */

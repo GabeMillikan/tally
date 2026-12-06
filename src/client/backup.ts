@@ -6,10 +6,12 @@ import type { Group, RecordData, Rolling, Tracker, UsageEvent } from "./model";
 const FORMAT = "tally-backup";
 /**
  * 2 added groups, 3 entries spread over a period (`start`), which older versions would read as
- * single moments, and 4 trackers' goals, which older versions would drop. Older files are still
- * read; they just have none of these.
+ * single moments, 4 trackers' goals, which older versions would drop, and 5 lists of limits and
+ * goals (`limits`, `goals`) in place of one of each (`limit`, `goal`), which older versions would
+ * drop too. Older files are still read; they just have none of these (a single limit or goal is
+ * read into the list).
  */
-const VERSION = 4;
+const VERSION = 5;
 const MAX_NAME_LENGTH = 200;
 
 type Exported<T extends RecordData> = Omit<T, "type"> & { id: string };
@@ -103,16 +105,12 @@ function toTracker(value: unknown): { id: string; data: Tracker } | null {
     if (!isId(value.groupId)) return null;
     data.groupId = value.groupId;
   }
-  if (value.limit !== undefined) {
-    const limit = toRolling(value.limit, 0);
-    if (!limit) return null;
-    data.limit = limit;
-  }
-  if (value.goal !== undefined) {
-    const goal = toRolling(value.goal, Number.MIN_VALUE); // A goal of 0 would always be met.
-    if (!goal) return null;
-    data.goal = goal;
-  }
+  const limits = toRollings(value.limits, value.limit, 0);
+  if (!limits) return null;
+  if (limits.length) data.limits = limits;
+  const goals = toRollings(value.goals, value.goal, Number.MIN_VALUE); // A goal of 0 would always be met.
+  if (!goals) return null;
+  if (goals.length) data.goals = goals;
   return { id: value.id, data };
 }
 
@@ -125,6 +123,14 @@ function toGroup(value: unknown): { id: string; data: Group } | null {
     data.order = value.order as number;
   }
   return { id: value.id, data };
+}
+
+/** A list of limits or goals, and a single one from an older backup, whose values are `min` or more. Null if any is invalid. */
+function toRollings(list: unknown, single: unknown, min: number): Rolling[] | null {
+  if (list !== undefined && !Array.isArray(list)) return null;
+  const values = [...((list as unknown[] | undefined) ?? []), ...(single === undefined ? [] : [single])];
+  const rollings = values.map((value) => toRolling(value, min));
+  return rollings.every((r) => r !== null) ? (rollings as Rolling[]) : null;
 }
 
 /** A limit or goal, whose value is `min` or more. */

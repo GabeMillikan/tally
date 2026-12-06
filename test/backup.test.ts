@@ -9,8 +9,11 @@ const tracker: Tracker & { id: string } = {
   name: "Coffee",
   createdAt: 1_700_000_000_000,
   order: 0,
-  limit: { value: 3, window: 24, unit: "hour", since: "2026-11-30" },
-  goal: { value: 1, window: 1, unit: "day", since: "2026-12-04" },
+  limits: [
+    { value: 3, window: 24, unit: "hour", since: "2026-11-30" },
+    { value: 1, window: 2, unit: "hour", since: "2026-12-06" },
+  ],
+  goals: [{ value: 1, window: 1, unit: "day", since: "2026-12-04" }],
 };
 const grouped: Tracker & { id: string } = { id: "t2", type: "tracker", name: "Chest", createdAt: 1_700_000_050_000, groupId: "g1" };
 const entry: UsageEvent & { id: string } = { id: "e1", type: "event", trackerId: "t1", ts: 1_700_000_100_000, amount: 1.5 };
@@ -39,6 +42,16 @@ describe("backup", () => {
     const parsed = parseBackup(JSON.stringify(v1));
     expect(parsed.groups).toEqual([]);
     expect(parsed.trackers.map((t) => t.id)).toEqual(["t1"]);
+  });
+
+  it("reads a version 4 file's single limit and goal into lists", () => {
+    const { limits, goals, ...rest } = backupOf([tracker], [entry]).trackers[0];
+    const v4 = { ...backupOf([], []), version: 4, trackers: [{ ...rest, limit: limits![0], goal: goals![0] }] };
+    const parsed = parseBackup(JSON.stringify(v4)).trackers[0].data;
+    expect(parsed.limits).toEqual([limits![0]]);
+    expect(parsed.goals).toEqual(goals);
+    expect(parsed).not.toHaveProperty("limit");
+    expect(parsed).not.toHaveProperty("goal");
   });
 
   it("keeps a tracker's group even if the group isn't in the file", () => {
@@ -74,6 +87,8 @@ describe("backup", () => {
       JSON.stringify({ ...valid, trackers: [{ ...valid.trackers[0], limit: { value: 1, window: 0, unit: "hour" } }] }),
       JSON.stringify({ ...valid, trackers: [{ ...valid.trackers[0], goal: { value: 0, window: 1, unit: "day" } }] }),
       JSON.stringify({ ...valid, trackers: [{ ...valid.trackers[0], goal: { value: 1, window: 1, unit: "week" } }] }),
+      JSON.stringify({ ...valid, trackers: [{ ...valid.trackers[0], limits: [{ value: 1, window: 1, unit: "day" }, { value: -1, window: 1, unit: "day" }] }] }),
+      JSON.stringify({ ...valid, trackers: [{ ...valid.trackers[0], goals: { value: 1, window: 1, unit: "day" } }] }),
       JSON.stringify({ ...valid, groups: "nope" }),
       JSON.stringify({ ...valid, groups: [{ ...valid.groups[0], name: "" }] }),
       JSON.stringify({ ...valid, groups: [{ ...valid.groups[0], id: "t1" }] }),
