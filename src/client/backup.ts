@@ -1,17 +1,18 @@
 // Plaintext backups: export every tracker and entry to a JSON file, and merge a file back in.
 
 import { ID_PATTERN } from "../shared/api";
-import type { Group, RecordData, Rolling, Tracker, UsageEvent } from "./model";
+import type { Group, RecordData, Rolling, Tracker, UsageEvent, Version } from "./model";
 
 const FORMAT = "tally-backup";
 /**
  * 2 added groups, 3 entries spread over a period (`start`), which older versions would read as
  * single moments, 4 trackers' goals, which older versions would drop, and 5 lists of limits and
  * goals (`limits`, `goals`) in place of one of each (`limit`, `goal`), which older versions would
- * drop too. Older files are still read; they just have none of these (a single limit or goal is
+ * drop too, and 6 trackers' earlier limits and goals (`history`), which older versions would drop
+ * (so they'd draw today's on every past column). Older files are still read; they just have none of these (a single limit or goal is
  * read into the list).
  */
-const VERSION = 5;
+const VERSION = 6;
 const MAX_NAME_LENGTH = 200;
 
 type Exported<T extends RecordData> = Omit<T, "type"> & { id: string };
@@ -111,6 +112,11 @@ function toTracker(value: unknown): { id: string; data: Tracker } | null {
   const goals = toRollings(value.goals, value.goal, Number.MIN_VALUE); // A goal of 0 would always be met.
   if (!goals) return null;
   if (goals.length) data.goals = goals;
+  if (value.history !== undefined) {
+    const history = toHistory(value.history);
+    if (!history) return null;
+    if (history.length) data.history = history;
+  }
   return { id: value.id, data };
 }
 
@@ -131,6 +137,24 @@ function toRollings(list: unknown, single: unknown, min: number): Rolling[] | nu
   const values = [...((list as unknown[] | undefined) ?? []), ...(single === undefined ? [] : [single])];
   const rollings = values.map((value) => toRolling(value, min));
   return rollings.every((r) => r !== null) ? (rollings as Rolling[]) : null;
+}
+
+/** A tracker's earlier limits and goals, oldest first. Null if any is invalid or they're out of order. */
+function toHistory(value: unknown): Version[] | null {
+  if (!Array.isArray(value)) return null;
+  const history: Version[] = [];
+  for (const item of value) {
+    if (!isObject(item) || !isFiniteNumber(item.until)) return null;
+    if (history.length && item.until <= history[history.length - 1].until) return null;
+    const limits = toRollings(item.limits, undefined, 0);
+    const goals = toRollings(item.goals, undefined, Number.MIN_VALUE);
+    if (!limits || !goals) return null;
+    const version: Version = { until: item.until };
+    if (limits.length) version.limits = limits;
+    if (goals.length) version.goals = goals;
+    history.push(version);
+  }
+  return history;
 }
 
 /** A limit or goal, whose value is `min` or more. */

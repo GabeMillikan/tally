@@ -34,7 +34,7 @@ import {
   usualByTimeOfDay,
   whenTotalAtMost,
 } from "../src/client/stats";
-import { normalizeTracker, type Goal, type Limit, type Tracker } from "../src/client/model";
+import { normalizeTracker, settingsAt, withChange, type Goal, type Limit, type Tracker } from "../src/client/model";
 
 const at = (y: number, m: number, d: number, h = 12) => new Date(y, m - 1, d, h).getTime();
 const ev = (ts: number, amount = 1): UsageEvent => ({ type: "event", trackerId: "t", ts, amount });
@@ -489,6 +489,51 @@ describe("normalizeTracker", () => {
     expect(normalizeTracker(old)).toEqual({ type: "tracker", name: "t", createdAt: 0, limits: [limit], goals: [goal] });
     expect(normalizeTracker({ ...old, limits: [{ ...limit, value: 5 }] }).limits).toEqual([{ ...limit, value: 5 }, limit]);
     expect(normalizeTracker({ type: "tracker", name: "t", createdAt: 0, limits: [], goals: undefined })).toEqual({ type: "tracker", name: "t", createdAt: 0 });
+  });
+});
+
+describe("limit and goal history", () => {
+  const ten: Limit = { value: 10, window: 1, unit: "day" };
+  const eight: Limit = { value: 8, window: 1, unit: "day" };
+  const gym: Goal = { value: 1, window: 7, unit: "day" };
+  const base: Tracker = { type: "tracker", name: "t", createdAt: 0 };
+
+  it("turns older versions' since dates into history", () => {
+    const old: Tracker = { ...base, limits: [{ ...ten, since: "2026-11-30" }], goals: [{ ...gym, since: "2026-12-04" }, { ...gym, value: 2 }] };
+    const tracker = normalizeTracker(old);
+    expect(tracker.limits).toEqual([ten]);
+    expect(tracker.goals).toEqual([gym, { ...gym, value: 2 }]);
+    expect(tracker.history).toEqual([
+      { until: at(2026, 11, 30, 0), goals: [{ ...gym, value: 2 }] },
+      { until: at(2026, 12, 4, 0), limits: [ten], goals: [{ ...gym, value: 2 }] },
+    ]);
+    // Again, it's unchanged.
+    expect(normalizeTracker(tracker)).toEqual(tracker);
+    // With no since dates, there's no history.
+    expect(normalizeTracker({ ...base, limits: [ten] })).toEqual({ ...base, limits: [ten] });
+  });
+
+  it("finds what applied at a moment", () => {
+    const tracker: Tracker = { ...base, limits: [eight], history: [{ until: 100 }, { until: 200, limits: [ten], goals: [gym] }] };
+    expect(settingsAt(tracker, 50)).toEqual({ limits: [], goals: [] });
+    expect(settingsAt(tracker, 100)).toEqual({ limits: [ten], goals: [gym] });
+    expect(settingsAt(tracker, 199)).toEqual({ limits: [ten], goals: [gym] });
+    expect(settingsAt(tracker, 200)).toEqual({ limits: [eight], goals: [] });
+    expect(settingsAt({ ...base, limits: [eight] }, 0)).toEqual({ limits: [eight], goals: [] });
+  });
+
+  it("keeps the limits and goals that new ones replace", () => {
+    const MIN = 60_000;
+    const tracker: Tracker = { ...base, limits: [ten], history: [{ until: 1000 }] };
+    const history = tracker.history!;
+    // Unchanged: nothing added.
+    expect(withChange(tracker, history, [ten], [], 1000 + 60 * MIN)).toEqual(history);
+    // Changed: the old ones apply until now.
+    expect(withChange(tracker, history, [eight], [gym], 1000 + 60 * MIN)).toEqual([{ until: 1000 }, { until: 1000 + 60 * MIN, limits: [ten] }]);
+    // Moments after the last change, it's corrected instead.
+    expect(withChange(tracker, history, [eight], [], 1000 + 5 * MIN)).toEqual(history);
+    // A tracker's first limit: before it, there were none.
+    expect(withChange(base, [], [ten], [], 5000)).toEqual([{ until: 5000 }]);
   });
 });
 

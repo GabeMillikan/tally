@@ -1,7 +1,7 @@
 import { useState } from "preact/hooks";
-import type { Rolling, WindowUnit } from "./model";
+import { withChange, type Rolling, type Version, type WindowUnit } from "./model";
 import { deleteTracker, eventsFor, groups, moveTracker, trackers, updateTracker } from "./store";
-import { formatAmount, parseNumber, toDateInput, windowMs } from "./stats";
+import { dayStart, formatAmount, fromDateTimeInput, parseNumber, toDateTimeInput, windowMs } from "./stats";
 import { Icon, TopBar, goBack, goBackTwice, showToast, useLastSeen, windowLabel } from "./ui";
 
 type Kind = "limit" | "goal";
@@ -10,7 +10,6 @@ type Kind = "limit" | "goal";
 interface RollingForm {
   /** Tells the editors apart while some are added and removed. */
   key: number;
-  since?: string;
   value: string;
   window: string;
   unit: WindowUnit;
@@ -25,7 +24,7 @@ const DEFAULTS: Record<Kind, { value: string; window: string; unit: WindowUnit }
 let nextKey = 0;
 
 function toForm(rolling: Rolling): RollingForm {
-  return { key: nextKey++, since: rolling.since, value: String(rolling.value), window: String(rolling.window), unit: rolling.unit };
+  return { key: nextKey++, value: String(rolling.value), window: String(rolling.window), unit: rolling.unit };
 }
 
 function newForm(kind: Kind): RollingForm {
@@ -39,7 +38,7 @@ function fromForm(form: RollingForm, kind: Kind): Rolling | string {
   if (kind === "limit" && (!Number.isFinite(value) || value < 0)) return "Enter a maximum of 0 or more.";
   if (kind === "goal" && (!Number.isFinite(value) || value <= 0)) return "Enter a goal of more than 0.";
   if (!Number.isInteger(window) || window < 1) return `Enter a whole number of ${form.unit}s for the ${kind}, 1 or more.`;
-  return { value, window, unit: form.unit, since: form.since ?? toDateInput(new Date()) };
+  return { value, window, unit: form.unit };
 }
 
 /** Every one of the forms as a limit or goal, or the first error message. */
@@ -79,6 +78,7 @@ export function TrackerSettings({ id }: { id: string }) {
   const [groupId, setGroupId] = useState(() => (groupList.some((g) => g.id === tracker?.groupId) ? tracker!.groupId! : ""));
   const [limitForms, setLimitForms] = useState(() => (tracker?.limits ?? []).map(toForm));
   const [goalForms, setGoalForms] = useState(() => (tracker?.goals ?? []).map(toForm));
+  const [history, setHistory] = useState(() => toHistoryForm(tracker?.history ?? []));
   const [error, setError] = useState<string | null>(null);
   const [confirmDelete, setConfirmDelete] = useState(false);
 
@@ -99,7 +99,9 @@ export function TrackerSettings({ id }: { id: string }) {
     if (typeof goals === "string") return setError(goals);
     const clash = conflict(limits, goals);
     if (clash) return setError(clash);
-    await updateTracker(id, { name: name.trim(), limits, goals });
+    const versions = fromHistoryForm(history, Date.now());
+    if (typeof versions === "string") return setError(versions);
+    await updateTracker(id, { name: name.trim(), limits, goals, history: withChange(tracker!, versions, limits, goals, Date.now()) });
     await moveTracker(id, groupId || undefined);
     showToast("Saved");
     goBack(`/t/${id}`);
@@ -139,6 +141,7 @@ export function TrackerSettings({ id }: { id: string }) {
 
         <RollingList kind="limit" forms={limitForms} onChange={setLimitForms} />
         <RollingList kind="goal" forms={goalForms} onChange={setGoalForms} />
+        <HistoryEditor history={history} onChange={setHistory} current={{ limits: limitForms, goals: goalForms }} />
 
         {error && <p class="error">{error}</p>}
         <button type="submit" class="btn primary block">
@@ -230,4 +233,163 @@ function RollingEditor(props: { kind: Kind; title: string; form: RollingForm; on
 /** "day", "24 hours". */
 function spanLabel(rolling: Rolling): string {
   return rolling.window === 1 ? rolling.unit : `${rolling.window} ${rolling.unit}s`;
+}
+
+// ---------- Earlier limits and goals ----------
+
+/** When a version began, as typed, and the exact time it started as (so saving without editing it keeps it to the ms). */
+interface FromForm {
+  text: string;
+  ms: number;
+}
+
+interface VersionForm {
+  key: number;
+  /** When it began. None for the first, which applied from the start. */
+  from: FromForm | null;
+  limits: RollingForm[];
+  goals: RollingForm[];
+}
+
+/** The earlier versions, oldest first, and when the current limits and goals began (none with no history). */
+interface HistoryForm {
+  versions: VersionForm[];
+  currentFrom: FromForm | null;
+}
+
+function toFrom(ms: number): FromForm {
+  return { text: toDateTimeInput(new Date(ms)), ms };
+}
+
+function toHistoryForm(history: Version[]): HistoryForm {
+  return {
+    versions: history.map((version, i) => ({
+      key: nextKey++,
+      from: i === 0 ? null : toFrom(history[i - 1].until),
+      limits: (version.limits ?? []).map(toForm),
+      goals: (version.goals ?? []).map(toForm),
+    })),
+    currentFrom: history.length ? toFrom(history[history.length - 1].until) : null,
+  };
+}
+
+/** When a version began, in ms, or null if what's typed isn't a date and time. */
+function fromMs(from: FromForm): number | null {
+  if (from.text === toDateTimeInput(new Date(from.ms))) return from.ms;
+  return fromDateTimeInput(from.text)?.getTime() ?? null;
+}
+
+/** The history as saved, or an error message. */
+function fromHistoryForm(form: HistoryForm, now: number): Version[] | string {
+  const history: Version[] = [];
+  const froms = [...form.versions.slice(1).map((v) => v.from), form.currentFrom];
+  for (const [i, version] of form.versions.entries()) {
+    const label = `Earlier limits and goals, ${i === 0 ? "from the start" : `from ${form.versions[i].from!.text.replace("T", " ")}`}`;
+    const until = fromMs(froms[i]!);
+    if (until === null) return `${label}: enter when the next ones began.`;
+    if (until > now) return `${label}: the next ones can't begin later than now.`;
+    if (history.length && until <= history[history.length - 1].until) return `${label}: each change needs to be after the one before.`;
+    const limits = fromForms(version.limits, "limit");
+    if (typeof limits === "string") return `${label}: ${limits}`;
+    const goals = fromForms(version.goals, "goal");
+    if (typeof goals === "string") return `${label}: ${goals}`;
+    const clash = conflict(limits, goals);
+    if (clash) return `${label}: ${clash}`;
+    const result: Version = { until };
+    if (limits.length) result.limits = limits;
+    if (goals.length) result.goals = goals;
+    history.push(result);
+  }
+  return history;
+}
+
+function copyForms(forms: RollingForm[]): RollingForm[] {
+  return forms.map((form) => ({ ...form, key: nextKey++ }));
+}
+
+/** When the day a week before `ms` began (at the day's start hour), for a new earlier change. */
+function weekBefore(ms: number): FromForm {
+  return toFrom(dayStart(ms - 7 * 86_400_000));
+}
+
+/**
+ * The limits and goals a tracker had before, with when each changed, so Trends compare each past
+ * period with what was set then. Saving new limits and goals adds the ones they replace here.
+ */
+function HistoryEditor(props: { history: HistoryForm; onChange: (history: HistoryForm) => void; current: { limits: RollingForm[]; goals: RollingForm[] } }) {
+  const { history, onChange } = props;
+  const { versions, currentFrom } = history;
+  const setVersion = (key: number, patch: Partial<VersionForm>) =>
+    onChange({ ...history, versions: versions.map((v) => (v.key === key ? { ...v, ...patch } : v)) });
+
+  function addEarlier() {
+    const first = versions[0] ?? props.current;
+    const next = (versions[1]?.from ?? currentFrom) ?? null;
+    const boundary = weekBefore((next && fromMs(next)) ?? Date.now());
+    const added: VersionForm = { key: nextKey++, from: null, limits: copyForms(first.limits), goals: copyForms(first.goals) };
+    if (!versions.length) return onChange({ versions: [added], currentFrom: boundary });
+    onChange({ ...history, versions: [added, { ...versions[0], from: boundary }, ...versions.slice(1)] });
+  }
+
+  function remove(i: number) {
+    const rest = versions.filter((_, j) => j !== i);
+    if (!rest.length) return onChange({ versions: [], currentFrom: null });
+    if (i === 0) rest[0] = { ...rest[0], from: null }; // The next one now applies from the start.
+    onChange({ ...history, versions: rest });
+  }
+
+  return (
+    <details class="card history-editor">
+      <summary>
+        <strong>Earlier limits and goals</strong>
+        <span class="muted small">{versions.length ? `${versions.length} ${versions.length === 1 ? "change" : "changes"}` : "None yet"}</span>
+      </summary>
+      <p class="muted small">
+        Trends compare each past hour, day and week with the limits and goals set then. Saving new ones keeps the ones they replace here. Add or
+        correct earlier ones, such as from before this was kept.
+      </p>
+      <button type="button" class="btn block" onClick={addEarlier}>
+        <Icon name="plus" /> Add an earlier change
+      </button>
+      {versions.map((version, i) => (
+        <section key={version.key} class="history-version" aria-label={i === 0 ? "From the start" : `From ${version.from!.text.replace("T", " ")}`}>
+          <div class="toggle-row">
+            {i === 0 || !version.from ? (
+              <strong>From the start</strong>
+            ) : (
+              <label class="field history-from">
+                From
+                <input
+                  class="input"
+                  type="datetime-local"
+                  value={version.from.text}
+                  onInput={(e) => setVersion(version.key, { from: { ...version.from!, text: e.currentTarget.value } })}
+                />
+              </label>
+            )}
+            <button type="button" class="icon-btn" onClick={() => remove(i)} aria-label="Remove this change">
+              <Icon name="trash" />
+            </button>
+          </div>
+          {!version.limits.length && !version.goals.length && <p class="muted small">No limits or goals.</p>}
+          <RollingList kind="limit" forms={version.limits} onChange={(limits) => setVersion(version.key, { limits })} />
+          <RollingList kind="goal" forms={version.goals} onChange={(goals) => setVersion(version.key, { goals })} />
+        </section>
+      ))}
+      {currentFrom && (
+        <section class="history-version" aria-label="Current">
+          <label class="field history-from">
+            From
+            <input
+              class="input"
+              type="datetime-local"
+              value={currentFrom.text}
+              onInput={(e) => onChange({ ...history, currentFrom: { ...currentFrom, text: e.currentTarget.value } })}
+            />
+          </label>
+          <p class="muted small">The limits and goals above.</p>
+        </section>
+      )}
+    </details>
+  );
 }
