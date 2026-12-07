@@ -79,9 +79,9 @@ export function TrackerCard({ tracker }: { tracker: WithId<Tracker> }) {
   const today = totalSoFar(events, dayStart(now.value), now.value);
   const limits = tracker.limits ?? [];
   const goals = tracker.goals ?? [];
-  // With no room for another 1 (the Log screen's default amount) under every limit, how long until
-  // there is. Otherwise, while goals are met, how long until the first isn't.
-  const next = roomFor(events, limits, now.value, 1) ?? nextGoalDue(events, goals, now.value) ?? undefined;
+  // With no room left under every limit, how long until there is and how much then. Otherwise,
+  // while goals are met, how long until the first isn't and how much it'll need.
+  const next = roomFor(events, limits, now.value) ?? nextGoalDue(events, goals, now.value) ?? undefined;
   useWakeAt(next?.at);
   const last = lastLogged(events, now.value);
   return (
