@@ -9,7 +9,7 @@ import { openDB, type IDBPDatabase } from "idb";
 import { MAX_CHANGES_PER_SYNC, type AuthResponse, type SyncResponse } from "../shared/api";
 import { createBackup, type Backup, type ParsedBackup } from "./backup";
 import { decryptRecord, deriveAccountKeys, encryptRecord, generateDataKey, unwrapDataKey, wrapDataKey } from "./crypto";
-import { SETTINGS_ID, isGroup, isSettings, isTracker, isUsageEvent, type Group, type RecordData, type Settings, type Tracker, type UsageEvent } from "./model";
+import { SETTINGS_ID, normalizeTracker, isGroup, isSettings, isTracker, isUsageEvent, type Group, type RecordData, type Settings, type Tracker, type UsageEvent } from "./model";
 import { DEFAULT_DAY_START_HOUR, dayStartHour, isDayStartHour } from "./stats";
 
 export type WithId<T> = T & { id: string };
@@ -98,7 +98,7 @@ const index = computed(() => {
   const groups: WithId<Group>[] = [];
   const events = new Map<string, WithId<UsageEvent>[]>();
   for (const { id, data } of records.values()) {
-    if (isTracker(data)) trackers.push({ ...data, id });
+    if (isTracker(data)) trackers.push({ ...normalizeTracker(data), id });
     else if (isGroup(data)) groups.push({ ...data, id });
     else if (isUsageEvent(data)) {
       let list = events.get(data.trackerId);
@@ -165,7 +165,7 @@ export async function createTracker(name: string, groupId?: string): Promise<str
 export async function updateTracker(id: string, patch: Partial<Omit<Tracker, "type">>): Promise<void> {
   const current = records.get(id)?.data;
   if (!isTracker(current)) return;
-  await put([{ id, data: { ...current, ...patch } }]);
+  await put([{ id, data: normalizeTracker({ ...normalizeTracker(current), ...patch }) }]);
 }
 
 /** Moves a tracker into a group (or out of one, with no `groupId`), at the end of its new list. */

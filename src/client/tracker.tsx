@@ -1,3 +1,4 @@
+import { Fragment } from "preact";
 import { useMemo, useState } from "preact/hooks";
 import { Chart, type ChartPoint } from "./chart";
 import { isSpan, type Rolling, type Tracker, type UsageEvent } from "./model";
@@ -29,6 +30,7 @@ import {
   usualByTimeOfDay,
   windowMs,
   type Bucket,
+  type Milestone,
   type Unit,
 } from "./stats";
 import {
@@ -72,7 +74,7 @@ export function TrackerScreen({ id, tab }: { id: string; tab: Tab }) {
   return (
     <div class="screen">
       <TopBar title={tracker.name} back={() => goBack()}>
-        <button class="icon-btn" onClick={() => navigate(`/t/${id}/edit`)} aria-label="Edit tracker, limit and goal">
+        <button class="icon-btn" onClick={() => navigate(`/t/${id}/edit`)} aria-label="Edit tracker, limits and goals">
           <Icon name="gear" />
         </button>
       </TopBar>
@@ -106,17 +108,16 @@ function LogTab({ tracker, events }: { tracker: WithId<Tracker>; events: UsageEv
   const nowMs = now.value;
   const today = totalSoFar(events, dayStart(nowMs), nowMs);
   const todayNote = dayStartNote(nowMs);
-  const status = limitStatus(events, tracker.limit, nowMs);
-  const goal = goalStatus(events, tracker.goal, nowMs);
+  const limits = tracker.limits ?? [];
+  const goals = tracker.goals ?? [];
   const change = valid ? crossings(tracker, events, events, { type: "event", trackerId: tracker.id, ts: nowMs, amount }, nowMs) : null;
   const wouldCross = !!change?.crossed;
   const wouldMeet = !wouldCross && !!change?.met;
-  // When there's no room for the amount, how long until there is (and until the limit is half and fully free).
-  const milestones = tracker.limit ? limitMilestones(events, tracker.limit, nowMs, valid ? amount : null) : [];
-  // While the goal is met, when it won't be if nothing more is logged.
-  const goalTimers = tracker.goal ? goalMilestones(events, tracker.goal, nowMs) : [];
-  useWakeAt(milestones[0]?.at);
-  useWakeAt(goalTimers[0]?.at);
+  // For each limit with no room for the amount, how long until there is (and until it's half and fully free).
+  const limitTimers = limits.map((limit) => limitMilestones(events, limit, nowMs, valid ? amount : null));
+  // For each goal that's met, when it won't be if nothing more is logged.
+  const goalTimers = goals.map((goal) => goalMilestones(events, goal, nowMs));
+  useWakeAt(soonest([...limitTimers, ...goalTimers]));
   const last = lastLogged(events, nowMs);
 
   function press(key: string) {
@@ -148,7 +149,7 @@ function LogTab({ tracker, events }: { tracker: WithId<Tracker>; events: UsageEv
     const change = crossings(tracker, current, current, { type: "event", trackerId: tracker.id, ts, amount: logged }, ts);
     entryHaptic(change);
     const id = await logEvent(tracker.id, logged, ts);
-    announceEntry(`Logged ${formatAmount(logged)}`, tracker, change, () => void deleteEvent(id));
+    announceEntry(`Logged ${formatAmount(logged)}`, change, () => void deleteEvent(id));
   }
 
   return (
@@ -171,10 +172,18 @@ function LogTab({ tracker, events }: { tracker: WithId<Tracker>; events: UsageEv
           </div>
           <span class="muted small">{last !== null ? `Last ${timeAgo(last, nowMs)}` : "Nothing logged yet"}</span>
         </div>
-        {status && <LimitMeter status={status} label={windowLabel(tracker.limit!)} />}
-        <Timers milestones={milestones} nowMs={nowMs} label="When your limit frees up" />
-        {goal && <GoalMeter status={goal} label={windowLabel(tracker.goal!)} />}
-        <Timers milestones={goalTimers} nowMs={nowMs} label="When to log again to keep your goal met" />
+        {limits.map((limit, i) => (
+          <Fragment key={`l${i}`}>
+            <LimitMeter status={limitStatus(events, limit, nowMs)!} label={windowLabel(limit)} />
+            <Timers milestones={limitTimers[i]} nowMs={nowMs} label={`When your limit for the ${windowLabel(limit).toLowerCase()} frees up`} />
+          </Fragment>
+        ))}
+        {goals.map((goal, i) => (
+          <Fragment key={`g${i}`}>
+            <GoalMeter status={goalStatus(events, goal, nowMs)!} label={windowLabel(goal)} />
+            <Timers milestones={goalTimers[i]} nowMs={nowMs} label={`When to log again to keep your goal for the ${windowLabel(goal).toLowerCase()} met`} />
+          </Fragment>
+        ))}
       </div>
 
       <div class="amount">
@@ -341,8 +350,8 @@ function TrendsTab({ tracker, events }: { tracker: WithId<Tracker>; events: Usag
     if (grouping === "hour") {
       const count = COLUMNS[range].hour!;
       const usual = days > 0 ? hourOfDay(events, addPeriods("day", new Date(todayFrom), -days).getTime(), todayFrom) : null;
-      const limit = chartLine(tracker.limit, "hour");
-      const goal = chartLine(tracker.goal, "hour");
+      const limit = chartLine(tracker.limits, "hour", Math.min);
+      const goal = chartLine(tracker.goals, "hour", Math.max);
       const applies = (rolling: Rolling | undefined, start: Date) => (rolling && addUnits("hour", start, 1).getTime() > since(rolling) ? rolling.value : null);
       const points: ChartPoint[] = bucketize(events, "hour", count, nowMs).map((b) => {
         const h = b.start.getHours();
@@ -370,8 +379,8 @@ function TrendsTab({ tracker, events }: { tracker: WithId<Tracker>; events: Usag
       window,
       Math.max(0, startIndex),
     );
-    const limit = chartLine(tracker.limit, unit);
-    const goal = chartLine(tracker.goal, unit);
+    const limit = chartLine(tracker.limits, unit, Math.min);
+    const goal = chartLine(tracker.goals, unit, Math.max);
     const applies = (rolling: Rolling | undefined, start: Date) => (rolling && addPeriods(unit, start, 1).getTime() > since(rolling) ? rolling.value : null);
     const lastIndex = buckets.length - 1;
     const points: ChartPoint[] = buckets.slice(window - 1).map((b, i) => ({
@@ -391,10 +400,10 @@ function TrendsTab({ tracker, events }: { tracker: WithId<Tracker>; events: Usag
       return counted.length ? counted.reduce((s, b) => s + b.total, 0) / counted.length : null;
     };
     return { kind: "period" as const, config, points, current: average(full.slice(window)), previous: average(full.slice(0, window)) };
-  }, [range, grouping, events, nowMs, dataStart, tracker.limit, tracker.goal, startHour]);
+  }, [range, grouping, events, nowMs, dataStart, tracker.limits, tracker.goals, startHour]);
   const chartKey = `${range}-${grouping}`;
-  // Less is better, as for cutting back, unless there's only a goal to reach. With both, neither is.
-  const better = tracker.goal ? (tracker.limit ? null : "more") : "less";
+  // Less is better, as for cutting back, unless there are only goals to reach. With both, neither is.
+  const better = tracker.goals?.length ? (tracker.limits?.length ? null : "more") : "less";
 
   return (
     <main class="content tab-content">
@@ -470,13 +479,22 @@ function TrendsTab({ tracker, events }: { tracker: WithId<Tracker>; events: Usag
  * on the hourly chart, 24 hours on the daily one, 7 days on the weekly one). Staying under a rolling
  * limit keeps every column under it too, and a goal that was met as a column ended puts that column
  * on or over it, so the line is a fair comparison; other windows don't map onto columns, so draw
- * nothing.
+ * nothing. With more than one that fits, the strictest: `pick` is Math.min for limits, Math.max for goals.
  */
-function chartLine(rolling: Rolling | undefined, unit: Unit): Rolling | undefined {
-  if (!rolling) return undefined;
-  const hours = windowMs(rolling) / 3_600_000;
-  if ((unit === "hour" && hours === 1) || (unit === "day" && hours === 24) || (unit === "week" && hours === 168)) return rolling;
-  return undefined;
+function chartLine(list: Rolling[] | undefined, unit: Unit, pick: (a: number, b: number) => number): Rolling | undefined {
+  let line: Rolling | undefined;
+  for (const rolling of list ?? []) {
+    const hours = windowMs(rolling) / 3_600_000;
+    const fits = (unit === "hour" && hours === 1) || (unit === "day" && hours === 24) || (unit === "week" && hours === 168);
+    if (fits && (!line || pick(rolling.value, line.value) !== line.value)) line = rolling;
+  }
+  return line;
+}
+
+/** The soonest of the first moments in each list of milestones. */
+function soonest(lists: Milestone[][]): number | undefined {
+  const times = lists.flatMap((list) => (list.length ? [list[0].at] : []));
+  return times.length ? Math.min(...times) : undefined;
 }
 
 /** "6am" (or "06" in 24-hour locales), for an axis. */

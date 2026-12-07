@@ -53,7 +53,7 @@ export function NewEntry({ trackerId, amount }: { trackerId: string; amount?: st
     // Logged ahead of time, a later day says which.
     const time = values.ts > nowMs ? formatWhen(values.ts, nowMs) : formatTime(values.ts);
     const when = values.start === undefined ? `at ${time}` : `over ${formatDuration(values.ts - values.start)}`;
-    announceEntry(`Logged ${formatAmount(values.amount)} ${when}`, tracker!, change, () => void deleteEvent(id));
+    announceEntry(`Logged ${formatAmount(values.amount)} ${when}`, change, () => void deleteEvent(id));
     back();
   }
 
@@ -93,7 +93,7 @@ export function EntryEditor({ trackerId, id }: { trackerId: string; id: string }
       const change = changeOf(tracker!, eventsFor(trackerId), values, nowMs, id);
       entryHaptic(change);
       const previous = await updateEvent(id, patch);
-      if (previous) announceEntry("Entry saved", tracker!, change, () => void restoreEvent(id, previous));
+      if (previous) announceEntry("Entry saved", change, () => void restoreEvent(id, previous));
     }
     back();
   }

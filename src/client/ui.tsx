@@ -253,16 +253,18 @@ export function showToast(message: string, options: { tone?: Toast["tone"]; acti
  * limit, warns about that instead; or if it's what met its goal, says so. Doesn't vibrate: that's
  * `entryHaptic`, which has to run before the save's `await`.
  */
-export function announceEntry(message: string, tracker: Tracker, { crossed, met }: Crossings, undo: () => void): void {
+export function announceEntry(message: string, { crossed, met }: Crossings, undo: () => void): void {
   const action = { label: "Undo", run: undo };
-  if (crossed && tracker.limit) {
-    showToast(`Over your limit: ${formatAmount(crossed.total)} of ${formatAmount(crossed.limit)} in the ${windowLabel(tracker.limit).toLowerCase()}`, {
+  if (crossed) {
+    const { status, limit } = crossed;
+    showToast(`Over your limit: ${formatAmount(status.total)} of ${formatAmount(status.limit)} in the ${windowLabel(limit).toLowerCase()}`, {
       tone: "danger",
       action,
       ms: 8000,
     });
-  } else if (met && tracker.goal) {
-    showToast(`Goal met: ${formatAmount(met.total)} of ${formatAmount(met.goal)} in the ${windowLabel(tracker.goal).toLowerCase()}`, { tone: "good", action });
+  } else if (met) {
+    const { status, goal } = met;
+    showToast(`Goal met: ${formatAmount(status.total)} of ${formatAmount(status.goal)} in the ${windowLabel(goal).toLowerCase()}`, { tone: "good", action });
   } else {
     showToast(message, { action });
   }
