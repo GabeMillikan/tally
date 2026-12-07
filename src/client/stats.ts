@@ -412,14 +412,17 @@ export function goalStatus(events: UsageEvent[], goal: Goal | undefined, now: nu
 
 /**
  * When a goal that's met now falls short, if nothing more is logged: the moment enough has aged out
- * of its window to leave the total under it. Log again before then to keep it met. Empty if it
- * isn't met now. (A list, like limitMilestones, so both show the same way.)
+ * of its window to leave the total under it, labelled with how much it'll be short by then. Log
+ * that much before then to keep it met. Empty if it isn't met now. (A list, like limitMilestones, so both show the same way.)
  */
 export function goalMilestones(events: UsageEvent[], goal: Goal, now: number): Milestone[] {
   if (goalStatus(events, goal, now)?.state !== "met") return [];
   // Totals are compared to 6 decimals (as roundAmount), so under the goal is a millionth less or lower.
   const at = whenTotalAtMost(events, goal, now, goal.value - 1e-6);
-  return at === null ? [] : [{ label: "Goal due", at }];
+  if (at === null) return [];
+  // How far short it falls then: what to log by that moment to keep it met.
+  const short = goal.value - totalSoFar(events, at - windowMs(goal), at);
+  return [{ label: `Need ${formatAmount(Math.max(MIN_AMOUNT, Math.ceil(roundAmount(short / MIN_AMOUNT)) * MIN_AMOUNT))}`, at }];
 }
 
 export interface Crossings {
@@ -454,19 +457,28 @@ export function crossings(tracker: Tracker, events: UsageEvent[], others: UsageE
   return { crossed, met };
 }
 
+/** The smallest amount shown (amounts show to 3 decimals). */
+export const MIN_AMOUNT = 0.001;
+
 /**
- * With no room for `amount` under every limit, the first moment there will be, if nothing more is
- * logged: the latest of the limits' own "Room for" times. Null if it fits now (or with no limits).
+ * With no room left under every limit (not even the smallest amount shown), the first moment there
+ * will be, if nothing more is logged, labelled with how much room there is then: an entry aging out
+ * all at once can free up a lot together. Null if there's room now (or with no limits).
  */
-export function roomFor(events: UsageEvent[], limits: Limit[], now: number, amount: number): Milestone | null {
+export function roomFor(events: UsageEvent[], limits: Limit[], now: number): Milestone | null {
   let at: number | null = null;
   for (const limit of limits) {
-    if (limitStatus(events, limit, now, amount)?.state !== "over") continue;
-    const when = whenTotalAtMost(events, limit, now, limit.value - amount);
-    if (when === null) return null; // More than the limit allows: never.
+    if (limitStatus(events, limit, now, MIN_AMOUNT)?.state !== "over") continue;
+    const when = whenTotalAtMost(events, limit, now, limit.value - MIN_AMOUNT);
+    if (when === null) return null; // A limit of 0: never.
     at = Math.max(at ?? when, when);
   }
-  return at === null || at <= now ? null : { label: `Room for ${formatAmount(amount)}`, at };
+  if (at === null || at <= now) return null;
+  // The room then is the least under any limit, rounded down to what can be shown.
+  let room = Infinity;
+  for (const limit of limits) room = Math.min(room, roundAmount(limit.value - totalSoFar(events, at - windowMs(limit), at)));
+  room = Math.max(MIN_AMOUNT, Math.floor(roundAmount(room / MIN_AMOUNT)) * MIN_AMOUNT);
+  return { label: `Room for ${formatAmount(room)}`, at };
 }
 
 /** While goals are met, the first moment one of them falls short, if nothing more is logged. Null with none met. */

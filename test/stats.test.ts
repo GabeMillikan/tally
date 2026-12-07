@@ -358,7 +358,7 @@ describe("goalMilestones", () => {
     const events = [ev(at(2026, 11, 27, 9)), ev(at(2026, 11, 30, 9)), ev(at(2026, 12, 1, 9))];
     // 3 of 2: still met when Nov 27 ages out, short once Nov 30 does.
     const [due] = goalMilestones(events, goal, now);
-    expect(due).toEqual({ label: "Goal due", at: at(2026, 12, 7, 9) + 1 });
+    expect(due).toEqual({ label: "Need 1", at: at(2026, 12, 7, 9) + 1 });
     expect(goalStatus(events, goal, due.at - 1)!.state).toBe("met");
     expect(goalStatus(events, goal, due.at)!.state).toBe("short");
   });
@@ -375,6 +375,13 @@ describe("goalMilestones", () => {
     expect(Math.abs(due.at - at(2026, 12, 9, 13))).toBeLessThan(1000);
     expect(goalStatus(events, { ...goal, value: 3 }, due.at)!.state).toBe("short");
     expect(goalStatus(events, { ...goal, value: 3 }, due.at - 60_000)!.state).toBe("met");
+    expect(due.label).toBe("Need 0.001");
+  });
+
+  it("says how much it falls short by then", () => {
+    // 5 then 1: short by 4 of 6 once the 5 ages out.
+    const [due] = goalMilestones([ev(at(2026, 11, 27, 9), 5), ev(at(2026, 12, 1, 9))], { ...goal, value: 6 }, now);
+    expect(due.label).toBe("Need 5");
   });
 });
 
@@ -432,17 +439,33 @@ describe("roomFor", () => {
   const long: Limit = { value: 6, window: 24, unit: "hour" };
   const now = at(2026, 12, 2, 18);
 
-  it("is when there's room under every limit", () => {
-    // 4 at 9am and 2 at 5pm: the 4-hour limit has room at 9:00:01pm, but the day's not until 9am tomorrow.
+  it("is when there's room under every limit, and how much there is then", () => {
+    // 4 at 9am and 2 at 5pm: the 4-hour limit has room for 2 at 9:00:01pm, but the day's has none
+    // until 9am tomorrow, when the 4 leaves it with room for 4 (and the 4-hour one still has 2).
     const events = [ev(at(2026, 12, 2, 9), 4), ev(at(2026, 12, 2, 17), 2)];
-    expect(roomFor(events, [short], now, 1)).toEqual({ label: "Room for 1", at: at(2026, 12, 2, 21) + 1 });
-    expect(roomFor(events, [short, long], now, 1)).toEqual({ label: "Room for 1", at: at(2026, 12, 3, 9) + 1 });
+    expect(roomFor(events, [short], now)).toEqual({ label: "Room for 2", at: at(2026, 12, 2, 21) + 1 });
+    expect(roomFor(events, [short, long], now)).toEqual({ label: "Room for 2", at: at(2026, 12, 3, 9) + 1 });
+    expect(roomFor(events, [{ ...short, value: 9 }, long], now)).toEqual({ label: "Room for 4", at: at(2026, 12, 3, 9) + 1 });
   });
 
-  it("is null when it fits now, with no limits, or never will", () => {
-    expect(roomFor([ev(at(2026, 12, 2, 17))], [short, long], now, 1)).toBeNull();
-    expect(roomFor([ev(at(2026, 12, 2, 17), 9)], [], now, 1)).toBeNull();
-    expect(roomFor([ev(at(2026, 12, 2, 17), 9)], [short], now, 3)).toBeNull();
+  it("says the room to 3 decimals, rounded down", () => {
+    const events = [ev(at(2026, 12, 2, 9), 1.5), ev(at(2026, 12, 2, 17), 0.5)];
+    // 1.5 at 9am and 0.5 at 5pm, under 2.0004 a day: room for 1.5004 once the 1.5 leaves.
+    expect(roomFor(events, [{ ...long, value: 2.0004 }], now)).toEqual({ label: "Room for 1.500", at: at(2026, 12, 3, 9) + 1 });
+  });
+
+  it("is the first sliver of room for an entry spread over a period", () => {
+    // 2 over 1pm to 5pm, all of it in the last 4 hours at 5pm: it drains out steadily from then.
+    const room = roomFor([span(at(2026, 12, 2, 13), at(2026, 12, 2, 17), 2)], [short], at(2026, 12, 2, 17));
+    expect(room!.label).toBe("Room for 0.001");
+    expect(Math.abs(room!.at - at(2026, 12, 2, 17))).toBeLessThan(10_000);
+  });
+
+  it("is null when there's room now, with no limits, or never will be", () => {
+    expect(roomFor([ev(at(2026, 12, 2, 17))], [short, long], now)).toBeNull();
+    expect(roomFor([ev(at(2026, 12, 2, 17), 1.999)], [short], now)).toBeNull();
+    expect(roomFor([ev(at(2026, 12, 2, 17), 9)], [], now)).toBeNull();
+    expect(roomFor([ev(at(2026, 12, 2, 17), 9)], [{ ...short, value: 0 }], now)).toBeNull();
   });
 });
 
@@ -452,7 +475,7 @@ describe("nextGoalDue", () => {
     const events = [ev(at(2026, 12, 2, 9)), ev(at(2026, 12, 2, 17))];
     const hourly: Goal = { value: 1, window: 4, unit: "hour" };
     const daily: Goal = { value: 2, window: 1, unit: "day" };
-    expect(nextGoalDue(events, [daily, hourly], now)).toEqual({ label: "Goal due", at: at(2026, 12, 2, 21) + 1 });
+    expect(nextGoalDue(events, [daily, hourly], now)).toEqual({ label: "Need 1", at: at(2026, 12, 2, 21) + 1 });
     expect(nextGoalDue(events, [{ ...hourly, value: 5 }], now)).toBeNull(); // Not met
     expect(nextGoalDue(events, [], now)).toBeNull();
   });
