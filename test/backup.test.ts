@@ -15,7 +15,15 @@ const tracker: Tracker & { id: string } = {
   ],
   goals: [{ value: 1, window: 1, unit: "day", since: "2026-12-04" }],
 };
-const grouped: Tracker & { id: string } = { id: "t2", type: "tracker", name: "Chest", createdAt: 1_700_000_050_000, groupId: "g1" };
+const grouped: Tracker & { id: string } = {
+  id: "t2",
+  type: "tracker",
+  name: "Chest",
+  createdAt: 1_700_000_050_000,
+  groupId: "g1",
+  goals: [{ value: 2, window: 7, unit: "day" }],
+  history: [{ until: 1_700_100_000_000 }, { until: 1_700_200_000_000, goals: [{ value: 1, window: 7, unit: "day" }], limits: [{ value: 9, window: 1, unit: "day" }] }],
+};
 const entry: UsageEvent & { id: string } = { id: "e1", type: "event", trackerId: "t1", ts: 1_700_000_100_000, amount: 1.5 };
 const orphan: UsageEvent & { id: string } = { id: "e2", type: "event", trackerId: "gone", ts: 1_700_000_200_000, amount: 1 };
 const spread: UsageEvent & { id: string } = { id: "e3", type: "event", trackerId: "t1", start: 1_700_000_300_000, ts: 1_700_018_300_000, amount: 3.14 };
@@ -89,6 +97,10 @@ describe("backup", () => {
       JSON.stringify({ ...valid, trackers: [{ ...valid.trackers[0], goal: { value: 1, window: 1, unit: "week" } }] }),
       JSON.stringify({ ...valid, trackers: [{ ...valid.trackers[0], limits: [{ value: 1, window: 1, unit: "day" }, { value: -1, window: 1, unit: "day" }] }] }),
       JSON.stringify({ ...valid, trackers: [{ ...valid.trackers[0], goals: { value: 1, window: 1, unit: "day" } }] }),
+      JSON.stringify({ ...valid, trackers: [{ ...valid.trackers[0], history: { until: 1 } }] }),
+      JSON.stringify({ ...valid, trackers: [{ ...valid.trackers[0], history: [{ until: "yesterday" }] }] }),
+      JSON.stringify({ ...valid, trackers: [{ ...valid.trackers[0], history: [{ until: 2 }, { until: 1 }] }] }),
+      JSON.stringify({ ...valid, trackers: [{ ...valid.trackers[0], history: [{ until: 1, goals: [{ value: 0, window: 1, unit: "day" }] }] }] }),
       JSON.stringify({ ...valid, groups: "nope" }),
       JSON.stringify({ ...valid, groups: [{ ...valid.groups[0], name: "" }] }),
       JSON.stringify({ ...valid, groups: [{ ...valid.groups[0], id: "t1" }] }),

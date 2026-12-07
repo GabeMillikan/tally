@@ -1219,3 +1219,58 @@ p {
   flex-direction: column;
   gap: 12px;
 }
+
+/* ---------- Earlier limits and goals ---------- */
+
+.history-editor > * + * {
+  margin-top: 12px;
+}
+
+.history-editor summary {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  min-height: 44px;
+  cursor: pointer;
+  list-style: none;
+}
+
+.history-editor summary::-webkit-details-marker {
+  display: none;
+}
+
+.history-editor summary > span {
+  margin-left: auto;
+}
+
+.history-editor summary::after {
+  content: "";
+  width: 8px;
+  height: 8px;
+  border-right: 2px solid var(--text-2);
+  border-bottom: 2px solid var(--text-2);
+  transform: rotate(45deg);
+  margin: -4px 4px 0;
+}
+
+.history-editor[open] summary::after {
+  transform: rotate(-135deg);
+  margin-top: 4px;
+}
+
+.history-version {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  border-top: 1px solid var(--grid);
+  padding-top: 12px;
+}
+
+.history-from {
+  flex: 1;
+}
+
+.history-version .limit-editor {
+  padding: 12px;
+  border: 1px solid var(--grid);
+}

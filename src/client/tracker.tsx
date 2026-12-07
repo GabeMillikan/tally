@@ -1,7 +1,7 @@
 import { Fragment } from "preact";
 import { useMemo, useState } from "preact/hooks";
 import { Chart, type ChartPoint } from "./chart";
-import { isSpan, type Rolling, type Tracker, type UsageEvent } from "./model";
+import { isSpan, settingsAt, type Rolling, type Tracker, type UsageEvent } from "./model";
 import { deleteEvent, eventsFor, logEvent, trackers, type WithId } from "./store";
 import {
   addPeriods,
@@ -15,7 +15,6 @@ import {
   firstMoment,
   formatAmount,
   historyDay,
-  fromDateInput,
   goalMilestones,
   goalStatus,
   hourOfDay,
@@ -350,9 +349,6 @@ function TrendsTab({ tracker, events }: { tracker: WithId<Tracker>; events: Usag
     if (grouping === "hour") {
       const count = COLUMNS[range].hour!;
       const usual = days > 0 ? hourOfDay(events, addPeriods("day", new Date(todayFrom), -days).getTime(), todayFrom) : null;
-      const limit = chartLine(tracker.limits, "hour", Math.min);
-      const goal = chartLine(tracker.goals, "hour", Math.max);
-      const applies = (rolling: Rolling | undefined, start: Date) => (rolling && addUnits("hour", start, 1).getTime() > since(rolling) ? rolling.value : null);
       const points: ChartPoint[] = bucketize(events, "hour", count, nowMs).map((b) => {
         const h = b.start.getHours();
         return {
@@ -361,8 +357,7 @@ function TrendsTab({ tracker, events }: { tracker: WithId<Tracker>; events: Usag
           title: `${dayName(b.start, nowMs)}, ${hourRange(b.start)}`,
           total: roundAmount(b.total),
           avg: usual ? roundAmount(usual[h] / days) : null,
-          limit: applies(limit, b.start),
-          goal: applies(goal, b.start),
+          ...chartLines(tracker, "hour", addUnits("hour", b.start, 1).getTime(), nowMs),
         };
       });
       return { kind: "hour" as const, points, ...intraday() };
@@ -379,17 +374,13 @@ function TrendsTab({ tracker, events }: { tracker: WithId<Tracker>; events: Usag
       window,
       Math.max(0, startIndex),
     );
-    const limit = chartLine(tracker.limits, unit, Math.min);
-    const goal = chartLine(tracker.goals, unit, Math.max);
-    const applies = (rolling: Rolling | undefined, start: Date) => (rolling && addPeriods(unit, start, 1).getTime() > since(rolling) ? rolling.value : null);
     const lastIndex = buckets.length - 1;
     const points: ChartPoint[] = buckets.slice(window - 1).map((b, i) => ({
       ...bucketLabels(unit, b.start),
       total: roundAmount(b.total),
       // None for the current period: it isn't over, so it would drag the average down.
       avg: i + window - 1 === lastIndex ? null : avg[i + window - 1],
-      limit: applies(limit, b.start),
-      goal: applies(goal, b.start),
+      ...chartLines(tracker, unit, addPeriods(unit, b.start, 1).getTime(), nowMs),
     }));
 
     // Compare the last `window` full periods with the `window` before them. Periods before the
@@ -400,7 +391,7 @@ function TrendsTab({ tracker, events }: { tracker: WithId<Tracker>; events: Usag
       return counted.length ? counted.reduce((s, b) => s + b.total, 0) / counted.length : null;
     };
     return { kind: "period" as const, config, points, current: average(full.slice(window)), previous: average(full.slice(0, window)) };
-  }, [range, grouping, events, nowMs, dataStart, tracker.limits, tracker.goals, startHour]);
+  }, [range, grouping, events, nowMs, dataStart, tracker.limits, tracker.goals, tracker.history, startHour]);
   const chartKey = `${range}-${grouping}`;
   // Less is better, as for cutting back, unless there are only goals to reach. With both, neither is.
   const better = tracker.goals?.length ? (tracker.limits?.length ? null : "more") : "less";
@@ -475,6 +466,16 @@ function TrendsTab({ tracker, events }: { tracker: WithId<Tracker>; events: Usag
 }
 
 /**
+ * The limit and goal lines over a column ending at `end` (exclusive): the ones that applied at its
+ * last moment (or the current ones, for the current column), from the tracker's history. So a past day is
+ * compared with what was set then, and a limit turned on partway through a day shows from that day.
+ */
+function chartLines(tracker: Tracker, unit: Unit, end: number, nowMs: number): { limit: number | null; goal: number | null } {
+  const { limits, goals } = settingsAt(tracker, end > nowMs ? Infinity : end - 1);
+  return { limit: chartLine(limits, unit, Math.min)?.value ?? null, goal: chartLine(goals, unit, Math.max)?.value ?? null };
+}
+
+/**
  * The limit or goal to draw on a chart, when its window is exactly one of the chart's columns (1 hour
  * on the hourly chart, 24 hours on the daily one, 7 days on the weekly one). Staying under a rolling
  * limit keeps every column under it too, and a goal that was met as a column ended puts that column
@@ -534,11 +535,6 @@ function dayStartNote(nowMs: number): string | null {
   const from = dayStart(nowMs);
   if (from >= startOf("day", nowMs).getTime()) return null;
   return `Since ${formatDate(new Date(from), { weekday: "short" })} ${formatTime(from)}`;
-}
-
-/** When a limit or goal took effect (so charts don't draw it over earlier history). */
-function since(rolling: Rolling): number {
-  return rolling.since ? fromDateInput(rolling.since).getTime() : -Infinity;
 }
 
 /** The change from `previous`, in green if it's for the `better` and red if not (or plain, with no better). */
