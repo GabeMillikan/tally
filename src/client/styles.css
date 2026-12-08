@@ -791,6 +791,27 @@ p {
   gap: 12px;
 }
 
+/* The Log tab fills the screen exactly, so the Log button stays pinned to the bottom however many
+   meters and countdowns show: the numpad gives up room first, then the status scrolls. Short
+   (landscape) screens just scroll the page as before. */
+@media (min-height: 560px) {
+  .screen.log-screen {
+    flex: none;
+    height: calc(100dvh - env(safe-area-inset-bottom));
+  }
+
+  .log-status {
+    flex: 0 1 auto;
+    min-height: 0;
+    overflow-y: auto;
+    overscroll-behavior: contain;
+  }
+
+  .log .numpad {
+    flex: 1 1 0;
+  }
+}
+
 .log-status .headline {
   display: flex;
   align-items: baseline;
