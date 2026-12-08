@@ -315,11 +315,16 @@ export function windowLabel(rolling: Rolling): string {
   return rolling.window === 1 ? `Past ${rolling.unit}` : `Past ${formatAmount(rolling.window)} ${rolling.unit}s`;
 }
 
+/** Share of a limit used past which its meter turns amber. */
+const NEAR_LIMIT = 0.75;
+
 export function LimitMeter({ status, label, compact }: { status: LimitStatus; label: string; compact?: boolean }) {
   const { total, limit, state } = status;
   const fraction = limit > 0 ? Math.min(total / limit, 1) : total > 0 ? 1 : 0;
+  // Limits are styled apart from goals (muted, hatched, warming toward red) so filling one never reads as progress.
+  const near = state === "ok" && fraction >= NEAR_LIMIT;
   return (
-    <div class={`meter ${state}`}>
+    <div class={`meter limit ${state}${near ? " near" : ""}`}>
       <div class="labels">
         <span>
           {label} <strong>{formatAmount(total)}</strong> / {formatAmount(limit)}
