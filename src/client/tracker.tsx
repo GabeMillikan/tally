@@ -71,7 +71,7 @@ export function TrackerScreen({ id, tab }: { id: string; tab: Tab }) {
   const setTab = (next: Tab) => navigate(next === "log" ? `/t/${id}` : `/t/${id}/${next}`, true);
 
   return (
-    <div class="screen">
+    <div class={`screen ${tab === "log" ? "log-screen" : ""}`}>
       <TopBar title={tracker.name} back={() => goBack()}>
         <button class="icon-btn" onClick={() => navigate(`/t/${id}/edit`)} aria-label="Edit tracker, limits and goals">
           <Icon name="gear" />
