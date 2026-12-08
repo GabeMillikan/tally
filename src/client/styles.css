@@ -14,6 +14,7 @@
   --grid: #e7e7e7;
   --axis: #c2c2c2;
   --warning: #fbb315;
+  --limit-fill: #a3a3a8;
   --critical: #dc3c3d;
   --critical-text: #c22d2e;
   --critical-wash: rgba(220, 60, 61, 0.1);
@@ -39,6 +40,7 @@
     --series-2: #e76624;
     --grid: #303030;
     --axis: #474747;
+    --limit-fill: #5c5c60;
     --critical-text: #ff6b6b;
     --critical-wash: rgba(220, 60, 61, 0.18);
     --good: #3fb950;
@@ -569,7 +571,7 @@ p {
   }
 }
 
-/* ---------- Limit meter ---------- */
+/* ---------- Limit and goal meters ---------- */
 
 .meter {
   display: flex;
@@ -604,12 +606,29 @@ p {
   transition: width 0.2s;
 }
 
-.meter.at .fill {
-  background: var(--warning);
+/* A limit is something to stay under, not to fill: a muted, hatched bar that turns amber
+   near the limit and red at it, so it never looks like a goal's progress. */
+.meter.limit .fill {
+  border-radius: 999px 2px 2px 999px;
+  background-color: var(--limit-fill);
+  background-image: repeating-linear-gradient(
+    -45deg,
+    rgba(255, 255, 255, 0.28) 0 3px,
+    transparent 3px 7px
+  );
 }
 
-.meter.over .fill {
-  background: var(--critical);
+.meter.limit.near .fill {
+  background-color: var(--warning);
+}
+
+.meter.limit.at .fill,
+.meter.limit.over .fill {
+  background-color: var(--critical);
+}
+
+.meter.limit.at .status-flag {
+  color: var(--critical-text);
 }
 
 .status-flag {
