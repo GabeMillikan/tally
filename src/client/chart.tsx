@@ -21,7 +21,14 @@ interface Props {
   avgLabel?: string;
   /** Show an axis label every `labelEvery` columns, counted back from the last. */
   labelEvery: number;
+  /** Called on a swipe (right for earlier, left for later), or arrowing past the first or last column. */
+  onPage?: (direction: "back" | "forward") => void;
+  /** Which way the chart was paged to show these columns, so it slides in from that side. */
+  entered?: "back" | "forward" | null;
 }
+
+/** How far a swipe goes, in px, before it pages: far enough not to be a tap, and mostly sideways. */
+const SWIPE = 40;
 
 const HEIGHT = 200;
 const PAD = { top: 12, right: 6, bottom: 22, left: 34 };
@@ -31,10 +38,11 @@ const PAD = { top: 12, right: 6, bottom: 22, left: 34 };
  */
 const MIN_TOP = 0.003;
 
-export function Chart({ points, totalLabel, avgLabel, labelEvery }: Props) {
+export function Chart({ points, totalLabel, avgLabel, labelEvery, onPage, entered }: Props) {
   const ref = useRef<HTMLDivElement>(null);
   const [width, setWidth] = useState(320);
   const [selected, setSelected] = useState(points.length - 1);
+  const swipe = useRef<{ id: number; x: number; y: number } | null>(null);
 
   useLayoutEffect(() => {
     const el = ref.current!;
@@ -93,17 +101,29 @@ export function Chart({ points, totalLabel, avgLabel, labelEvery }: Props) {
         )}
       </div>
       <div
-        class="chart"
+        class={`chart${entered ? ` entered-${entered}` : ""}`}
         ref={ref}
         tabIndex={0}
         role="group"
-        aria-label={`${totalLabel} chart. Use left and right arrow keys to inspect values.`}
+        aria-label={`${totalLabel} chart. Use left and right arrow keys to inspect values${onPage ? ", or swipe for earlier and later ones" : ""}.`}
         onKeyDown={(e) => {
-          if (e.key === "ArrowLeft") select(selected - 1);
-          else if (e.key === "ArrowRight") select(selected + 1);
+          if (e.key === "ArrowLeft") selected === 0 && onPage ? onPage("back") : select(selected - 1);
+          else if (e.key === "ArrowRight") selected === points.length - 1 && onPage ? onPage("forward") : select(selected + 1);
           else return;
           e.preventDefault();
         }}
+        onPointerDown={(e) => {
+          if (e.isPrimary) swipe.current = { id: e.pointerId, x: e.clientX, y: e.clientY };
+        }}
+        onPointerUp={(e) => {
+          const start = swipe.current;
+          swipe.current = null;
+          if (!start || start.id !== e.pointerId || !onPage) return;
+          const dx = e.clientX - start.x;
+          const dy = e.clientY - start.y;
+          if (Math.abs(dx) >= SWIPE && Math.abs(dx) > Math.abs(dy) * 1.5) onPage(dx > 0 ? "back" : "forward");
+        }}
+        onPointerCancel={() => (swipe.current = null)}
       >
         <svg width={width} height={HEIGHT} aria-hidden="true">
           {ticks.map((t) => (
