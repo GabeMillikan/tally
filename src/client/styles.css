@@ -1314,3 +1314,101 @@ p {
   padding: 12px;
   border: 1px solid var(--grid);
 }
+
+/* ---------- Trends: moving through history ---------- */
+
+/* Sideways swipes page the chart; vertical ones still scroll the page. */
+.chart {
+  touch-action: pan-y;
+}
+
+.trend-nav {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 8px;
+}
+
+.trend-nav .icon-btn {
+  display: grid;
+  place-items: center;
+  width: 40px;
+  height: 40px;
+  border: 0;
+  border-radius: 12px;
+  background: var(--surface-2);
+  color: var(--text);
+}
+
+.trend-nav .icon-btn:disabled {
+  opacity: 0.35;
+}
+
+.trend-span {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  min-height: 40px;
+  min-width: 0;
+  padding: 0 8px;
+  border: 0;
+  border-radius: 12px;
+  background: none;
+  color: var(--text);
+  font-size: 15px;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+}
+
+.trend-span span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.trend-span .icon {
+  flex: none;
+  width: 16px;
+  height: 16px;
+  color: var(--text-2);
+}
+
+.trend-start {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: end;
+  gap: 10px;
+}
+
+.trend-start .btn {
+  min-height: 48px;
+}
+
+.chart.entered-back svg {
+  animation: chart-from-left 0.22s ease-out;
+}
+
+.chart.entered-forward svg {
+  animation: chart-from-right 0.22s ease-out;
+}
+
+@keyframes chart-from-left {
+  from {
+    opacity: 0;
+    transform: translateX(-24px);
+  }
+}
+
+@keyframes chart-from-right {
+  from {
+    opacity: 0;
+    transform: translateX(24px);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .chart svg {
+    animation: none !important;
+  }
+}

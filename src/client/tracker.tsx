@@ -22,9 +22,15 @@ import {
   lastLogged,
   limitMilestones,
   limitStatus,
+  periodStart,
   rollingAverage,
   roundAmount,
   startOf,
+  sumSince,
+  toDateInput,
+  toDateTimeInput,
+  fromDateInput,
+  fromDateTimeInput,
   totalSoFar,
   usualByTimeOfDay,
   windowMs,
@@ -305,30 +311,52 @@ const HOUR_DAYS = 30;
 function TrendsTab({ tracker, events }: { tracker: WithId<Tracker>; events: UsageEvent[] }) {
   const [range, setRange] = useState<Range>("1M");
   const [grouping, setGrouping] = useState<Grouping>("day");
+  /** Where the chart starts, when it's been moved back from the latest columns (by swiping, the arrows, or picking a start). */
+  const [start, setStart] = useState<number | null>(null);
+  /** Which way the chart last moved, so it slides in from that side. */
+  const [moved, setMoved] = useState<"back" | "forward" | null>(null);
+  const [editing, setEditing] = useState(false);
   const pickRange = (r: Range) => {
     setRange(r);
     setGrouping(closestGrouping(r, COLUMNS[range][grouping]!));
+    setMoved(null);
   };
   const nowMs = now.value;
   const dataStart = Math.min(tracker.createdAt, firstMoment(events));
   const startHour = dayStartHour.value;
+  const count = COLUMNS[range][grouping]!;
+  const view = chartView(grouping, count, start, nowMs);
+  const latest = view.chartNow === nowMs;
+  const canGoBack = view.first > dataStart;
+  const go = (direction: "back" | "forward") => {
+    if (direction === "back" ? !canGoBack : latest) return;
+    const next = shiftColumns(grouping, view.first, direction === "back" ? -count : count);
+    setStart(chartView(grouping, count, next, nowMs).chartNow === nowMs ? null : next);
+    setMoved(direction);
+  };
+  const pickStart = (value: number | null) => {
+    setStart(value === null || chartView(grouping, count, value, nowMs).chartNow === nowMs ? null : value);
+    setMoved(null);
+  };
 
   const data = useMemo(() => {
     // Days run from the day's start hour, like History's, so late at night "today" is still the evening's.
     const todayFrom = dayStart(nowMs);
-    // "Usual" goes by the full days before today, back to when the tracker started, so today isn't compared with itself.
-    const days = Math.min(HOUR_DAYS, daysBetween(historyDay(dataStart).getTime(), historyDay(nowMs).getTime()));
+    // "Usual" goes by the full days before today (or before the shown day, further back), back to when the tracker
+    // started, so a day isn't compared with itself.
+    const usualTo = latest ? todayFrom : dayStart(view.first);
+    const days = Math.max(0, Math.min(HOUR_DAYS, daysBetween(historyDay(dataStart).getTime(), historyDay(usualTo).getTime())));
     const intraday = () => ({
       days,
       today: totalSoFar(events, todayFrom, nowMs),
       usual: usualByTimeOfDay(events, days, nowMs),
       todayNote: dayStartNote(nowMs),
     });
+    const chartNow = view.chartNow;
 
     const minutes = MINUTES[grouping];
     if (minutes) {
-      const count = COLUMNS[range][grouping]!;
-      const points: ChartPoint[] = bucketizeEvery(events, minutes * MINUTE_MS, count, nowMs).map((b) => {
+      const points: ChartPoint[] = bucketizeEvery(events, minutes * MINUTE_MS, count, chartNow).map((b) => {
         const h = b.start.getHours();
         const m = b.start.getMinutes();
         // Within the hour, every quarter hour; over a day, every 6 hours.
@@ -347,9 +375,8 @@ function TrendsTab({ tracker, events }: { tracker: WithId<Tracker>; events: Usag
     }
 
     if (grouping === "hour") {
-      const count = COLUMNS[range].hour!;
-      const usual = days > 0 ? hourOfDay(events, addPeriods("day", new Date(todayFrom), -days).getTime(), todayFrom) : null;
-      const points: ChartPoint[] = bucketize(events, "hour", count, nowMs).map((b) => {
+      const usual = days > 0 ? hourOfDay(events, addPeriods("day", new Date(usualTo), -days).getTime(), usualTo) : null;
+      const points: ChartPoint[] = bucketize(events, "hour", count, chartNow).map((b) => {
         const h = b.start.getHours();
         return {
           // Over a day, every 6 hours; over longer, each day's name where it starts (at the day's start hour).
@@ -364,10 +391,9 @@ function TrendsTab({ tracker, events }: { tracker: WithId<Tracker>; events: Usag
     }
 
     const unit = grouping as Exclude<Unit, "hour">; // The finer groupings returned above.
-    const count = COLUMNS[range][unit]!;
     const window = AVG_WINDOW[unit];
     const config = { window, per: unit, avgLabel: `${window}-${unit} avg`, labelEvery: labelEvery(unit, count) };
-    const buckets = bucketize(events, unit, count, nowMs, window - 1);
+    const buckets = bucketize(events, unit, count, chartNow, window - 1);
     const startIndex = buckets.findIndex((b, i) => i === buckets.length - 1 || buckets[i + 1].start.getTime() > dataStart);
     const avg = rollingAverage(
       buckets.map((b) => b.total),
@@ -379,7 +405,7 @@ function TrendsTab({ tracker, events }: { tracker: WithId<Tracker>; events: Usag
       ...bucketLabels(unit, b.start),
       total: roundAmount(b.total),
       // None for the current period: it isn't over, so it would drag the average down.
-      avg: i + window - 1 === lastIndex ? null : avg[i + window - 1],
+      avg: latest && i + window - 1 === lastIndex ? null : avg[i + window - 1],
       ...chartLines(tracker, unit, addPeriods(unit, b.start, 1).getTime(), nowMs),
     }));
 
@@ -391,8 +417,17 @@ function TrendsTab({ tracker, events }: { tracker: WithId<Tracker>; events: Usag
       return counted.length ? counted.reduce((s, b) => s + b.total, 0) / counted.length : null;
     };
     return { kind: "period" as const, config, points, current: average(full.slice(window)), previous: average(full.slice(0, window)) };
-  }, [range, grouping, events, nowMs, dataStart, tracker.limits, tracker.goals, tracker.history, startHour]);
-  const chartKey = `${range}-${grouping}`;
+  }, [range, grouping, view.first, view.chartNow, events, nowMs, dataStart, tracker.limits, tracker.goals, tracker.history, startHour]);
+  const chartKey = `${range}-${grouping}-${latest ? "latest" : view.first}`;
+
+  // Away from the latest columns, the tiles compare what's shown with as long a stretch just before it.
+  const page = useMemo(() => {
+    if (latest) return null;
+    const shown = roundAmount(data.points.reduce((sum, p) => sum + p.total, 0));
+    const before = shiftColumns(grouping, view.first, -count);
+    return { shown, previous: before < dataStart && view.first <= dataStart ? null : sumSince(events, before, view.first) };
+  }, [latest, data, grouping, view.first, count, events, dataStart]);
+  const end = view.chartNow + 1;
   // Less is better, as for cutting back, unless there are only goals to reach. With both, neither is.
   const better = tracker.goals?.length ? (tracker.limits?.length ? null : "more") : "less";
 
@@ -421,7 +456,67 @@ function TrendsTab({ tracker, events }: { tracker: WithId<Tracker>; events: Usag
         </div>
       </div>
 
-      {data.kind === "period" && (
+      <div class="trend-nav">
+        <button type="button" class="icon-btn" aria-label="Earlier" disabled={!canGoBack} onClick={() => go("back")}>
+          <Icon name="back" />
+        </button>
+        <button type="button" class="trend-span" aria-expanded={editing} aria-label={`${latest ? RANGE_NAMES[range] : spanLabel(view.first, end, grouping)}. Pick when the chart starts`} onClick={() => setEditing(!editing)}>
+          <span>{latest ? RANGE_NAMES[range] : spanLabel(view.first, end, grouping)}</span>
+          <Icon name="edit" />
+        </button>
+        <button type="button" class="icon-btn" aria-label="Later" disabled={latest} onClick={() => go("forward")}>
+          <Icon name="chevron" />
+        </button>
+      </div>
+      {editing && (
+        <div class="trend-start">
+          <label class="field">
+            Starting
+            {range === "1H" ? (
+              <input
+                class="input"
+                type="datetime-local"
+                value={toDateTimeInput(new Date(view.first))}
+                max={toDateTimeInput(new Date(nowMs))}
+                onChange={(e) => {
+                  const date = fromDateTimeInput(e.currentTarget.value);
+                  if (date) pickStart(Math.min(date.getTime(), nowMs));
+                }}
+              />
+            ) : (
+              <input
+                class="input"
+                type="date"
+                value={toDateInput(historyDay(view.first))}
+                max={toDateInput(historyDay(nowMs))}
+                onChange={(e) => {
+                  if (!e.currentTarget.value) return;
+                  const day = fromDateInput(e.currentTarget.value);
+                  pickStart(Math.min(new Date(day.getFullYear(), day.getMonth(), day.getDate(), startHour).getTime(), nowMs));
+                }}
+              />
+            )}
+          </label>
+          <button type="button" class="btn" disabled={latest} onClick={() => pickStart(null)}>
+            Latest
+          </button>
+        </div>
+      )}
+
+      {page && (
+        <div class="tiles">
+          <div class="tile">
+            <span class="label">Total shown</span>
+            <span class="value">{formatAmount(page.shown)}</span>
+            {page.previous !== null && <Delta current={page.shown} previous={page.previous} better={better} />}
+          </div>
+          <div class="tile">
+            <span class="label">Previous {durationName(grouping, count)}</span>
+            <span class="value">{page.previous === null ? "–" : formatAmount(page.previous)}</span>
+          </div>
+        </div>
+      )}
+      {!page && data.kind === "period" && (
         <div class="tiles">
           <div class="tile">
             <span class="label">
@@ -438,7 +533,7 @@ function TrendsTab({ tracker, events }: { tracker: WithId<Tracker>; events: Usag
           </div>
         </div>
       )}
-      {data.kind === "hour" && (
+      {!page && data.kind === "hour" && (
         <div class="tiles">
           <div class="tile">
             <span class="label">Today so far</span>
@@ -456,13 +551,78 @@ function TrendsTab({ tracker, events }: { tracker: WithId<Tracker>; events: Usag
       )}
       <div class="card">
         {data.kind === "hour" ? (
-          <Chart key={chartKey} points={data.points} totalLabel="Total" avgLabel="Usual" labelEvery={1} />
+          <Chart key={chartKey} points={data.points} totalLabel="Total" avgLabel="Usual" labelEvery={1} onPage={go} entered={moved} />
         ) : (
-          <Chart key={chartKey} points={data.points} totalLabel="Total" avgLabel={data.config.avgLabel} labelEvery={data.config.labelEvery} />
+          <Chart key={chartKey} points={data.points} totalLabel="Total" avgLabel={data.config.avgLabel} labelEvery={data.config.labelEvery} onPage={go} entered={moved} />
         )}
       </div>
     </main>
   );
+}
+
+/** Moves a column's start by `n` columns of `grouping`. */
+function shiftColumns(grouping: Grouping, ts: number, n: number): number {
+  const minutes = MINUTES[grouping];
+  return minutes ? ts + n * minutes * MINUTE_MS : addPeriods(grouping as Unit, new Date(ts), n).getTime();
+}
+
+/** The start of the column of `grouping` that `ts` is in. */
+function columnStart(grouping: Grouping, ts: number): number {
+  const step = (MINUTES[grouping] ?? 0) * MINUTE_MS;
+  return step ? Math.floor(ts / step) * step : periodStart(grouping as Unit, ts).getTime();
+}
+
+/**
+ * The `count` columns to chart: the latest, ending with the one `nowMs` is in (with `start` null), or
+ * the ones from the column `start` is in. `first` is the first column's start and `chartNow` the moment
+ * the chart runs to: `nowMs` for the latest, otherwise the last column's last moment. Columns from
+ * `start` that would reach the current one are the latest.
+ */
+function chartView(grouping: Grouping, count: number, start: number | null, nowMs: number): { first: number; chartNow: number } {
+  const current = columnStart(grouping, nowMs);
+  if (start !== null) {
+    const first = columnStart(grouping, start);
+    if (shiftColumns(grouping, first, count - 1) < current) return { first, chartNow: shiftColumns(grouping, first, count) - 1 };
+  }
+  return { first: shiftColumns(grouping, current, -(count - 1)), chartNow: nowMs };
+}
+
+/** How long `count` columns of `grouping` are, for "Previous …": "hour", "24 hours", "7 days", "3 months". */
+function durationName(grouping: Grouping, count: number): string {
+  const minutes = MINUTES[grouping];
+  if (minutes || grouping === "hour") {
+    const total = (minutes ?? 60) * count;
+    if (total < 60) return `${total} minutes`;
+    if (total === 60) return "hour";
+    if (total === 1440) return "day";
+    return total % 1440 ? `${total / 60} hours` : `${total / 1440} days`;
+  }
+  return count === 1 ? grouping : `${count} ${grouping}s`;
+}
+
+/**
+ * The stretch from `from` to `to` (exclusive), for the chart's heading: "Mon, Dec 8, 3 PM – 4 PM"
+ * within a day, or the days it covers ("Dec 1 – 7, 2025" or "Mon, Dec 8"), as History counts them.
+ */
+function spanLabel(from: number, to: number, grouping: Grouping): string {
+  const thisYear = new Date(now.value).getFullYear();
+  const day = (d: Date, weekday: boolean, year = d.getFullYear() !== thisYear) =>
+    formatDate(d, { weekday: weekday ? "short" : undefined, month: "short", day: "numeric", year: year ? "numeric" : undefined });
+  // Exactly one of History's days, as from picking it.
+  if (from === dayStart(from) && addPeriods("day", new Date(from), 1).getTime() === to) return day(historyDay(from), true);
+  if (MINUTES[grouping] || grouping === "hour") {
+    const first = new Date(from);
+    const last = new Date(to);
+    if (historyDay(from).getTime() === historyDay(to - 1).getTime() && to - from < 86_400_000) {
+      return `${day(historyDay(from), true)}, ${formatTime(from)} – ${formatTime(to)}`;
+    }
+    return `${day(first, false)}, ${formatTime(from)} – ${day(last, false)}, ${formatTime(to)}`;
+  }
+  const firstDay = historyDay(from);
+  const lastDay = historyDay(to - 1);
+  if (firstDay.getTime() === lastDay.getTime()) return day(firstDay, true);
+  const years = firstDay.getFullYear() !== thisYear || lastDay.getFullYear() !== thisYear;
+  return `${day(firstDay, false, years)} – ${day(lastDay, false, years)}`;
 }
 
 /**
