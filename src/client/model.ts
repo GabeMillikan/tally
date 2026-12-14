@@ -42,6 +42,15 @@ export interface Tracker {
   history?: Version[];
   /** The group it's in. If that group doesn't exist (e.g. it was deleted), the tracker is on the home screen. */
   groupId?: string;
+  /** How much is on hand, if it's being kept track of. Left out if not. */
+  inventory?: Inventory;
+}
+
+/** How much was on hand at `at` (as entered in the tracker's settings). Each entry after then takes from it. */
+export interface Inventory {
+  count: number;
+  /** Unix ms: when `count` was entered. */
+  at: number;
 }
 
 /** A tracker's earlier limits and goals, up to when they changed. */
@@ -103,6 +112,7 @@ export function normalizeTracker<T extends Tracker>(tracker: T): T {
   if (limits.length) result.limits = limits.map(withoutSince);
   if (goals.length) result.goals = goals.map(withoutSince);
   if (history.length) result.history = history;
+  if (!result.inventory) delete result.inventory;
   return result;
 }
 

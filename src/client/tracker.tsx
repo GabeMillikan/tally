@@ -20,6 +20,7 @@ import {
   hourOfDay,
   isNight,
   lastLogged,
+  inventoryLeft,
   limitMilestones,
   limitStatus,
   periodStart,
@@ -124,6 +125,7 @@ function LogTab({ tracker, events }: { tracker: WithId<Tracker>; events: UsageEv
   const goalTimers = goals.map((goal) => goalMilestones(events, goal, nowMs));
   useWakeAt(soonest([...limitTimers, ...goalTimers]));
   const last = lastLogged(events, nowMs);
+  const left = tracker.inventory ? inventoryLeft(events, tracker.inventory, nowMs) : null;
 
   function press(key: string) {
     haptic("tap");
@@ -175,7 +177,10 @@ function LogTab({ tracker, events }: { tracker: WithId<Tracker>; events: UsageEv
               </span>
             )}
           </div>
-          <span class="muted small">{last !== null ? `Last ${timeAgo(last, nowMs)}` : "Nothing logged yet"}</span>
+          <span class="muted small">
+            {last !== null ? `Last ${timeAgo(last, nowMs)}` : "Nothing logged yet"}
+            {left !== null && ` · ${formatAmount(left)} left`}
+          </span>
         </div>
         {limits.map((limit, i) => (
           <Fragment key={`l${i}`}>

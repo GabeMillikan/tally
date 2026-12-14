@@ -20,6 +20,7 @@ import {
   historyDay,
   hourOfDay,
   lastLogged,
+  inventoryLeft,
   limitMilestones,
   limitStatus,
   nextGoalDue,
@@ -283,6 +284,21 @@ describe("whenTotalAtMost", () => {
   it("ignores float noise in decimal amounts", () => {
     const small = [ev(at(2026, 12, 2, 8), 0.1), ev(at(2026, 12, 2, 9), 0.2)];
     expect(whenTotalAtMost(small, { value: 0.3, window: 1, unit: "day" }, now, 0.3 - 0.1)).toBe(at(2026, 12, 3, 8) + 1);
+  });
+});
+
+describe("inventoryLeft", () => {
+  it("takes what's logged after the count was entered from it", () => {
+    const set = at(2026, 12, 2, 10);
+    const events = [ev(at(2026, 12, 2, 9), 2), ev(set + 1), ev(at(2026, 12, 2, 12), 1.5), ev(at(2026, 12, 2, 20), 3)];
+    // Not the 2 before it was entered, or the 3 logged ahead of time.
+    expect(inventoryLeft(events, { count: 10, at: set }, at(2026, 12, 2, 18))).toBe(7.5);
+    expect(inventoryLeft(events, { count: 3, at: set }, at(2026, 12, 2, 21))).toBe(-2.5);
+  });
+
+  it("takes only the part of an entry spread over a period that came after it", () => {
+    const events = [span(at(2026, 12, 2, 8), at(2026, 12, 2, 12), 4)];
+    expect(inventoryLeft(events, { count: 10, at: at(2026, 12, 2, 10) }, at(2026, 12, 2, 18))).toBe(8);
   });
 });
 

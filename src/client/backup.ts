@@ -9,10 +9,11 @@ const FORMAT = "tally-backup";
  * single moments, 4 trackers' goals, which older versions would drop, and 5 lists of limits and
  * goals (`limits`, `goals`) in place of one of each (`limit`, `goal`), which older versions would
  * drop too, and 6 trackers' earlier limits and goals (`history`), which older versions would drop
- * (so they'd draw today's on every past column). Older files are still read; they just have none of these (a single limit or goal is
+ * (so they'd draw today's on every past column), and 7 trackers' inventory, which older versions
+ * would drop. Older files are still read; they just have none of these (a single limit or goal is
  * read into the list).
  */
-const VERSION = 6;
+const VERSION = 7;
 const MAX_NAME_LENGTH = 200;
 
 type Exported<T extends RecordData> = Omit<T, "type"> & { id: string };
@@ -116,6 +117,11 @@ function toTracker(value: unknown): { id: string; data: Tracker } | null {
     const history = toHistory(value.history);
     if (!history) return null;
     if (history.length) data.history = history;
+  }
+  if (value.inventory !== undefined) {
+    const inventory = value.inventory;
+    if (!isObject(inventory) || !isFiniteNumber(inventory.count) || !isFiniteNumber(inventory.at)) return null;
+    data.inventory = { count: inventory.count, at: inventory.at };
   }
   return { id: value.id, data };
 }
