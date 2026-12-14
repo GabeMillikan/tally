@@ -1,7 +1,7 @@
 import { useState } from "preact/hooks";
-import { withChange, type Rolling, type Version, type WindowUnit } from "./model";
+import { withChange, type Inventory, type Rolling, type Version, type WindowUnit } from "./model";
 import { deleteTracker, eventsFor, groups, moveTracker, trackers, updateTracker } from "./store";
-import { dayStart, formatAmount, fromDateTimeInput, parseNumber, toDateTimeInput, windowMs } from "./stats";
+import { dayStart, formatAmount, fromDateTimeInput, inventoryLeft, parseNumber, toDateTimeInput, windowMs } from "./stats";
 import { Icon, TopBar, goBack, goBackTwice, showToast, useLastSeen, windowLabel } from "./ui";
 
 type Kind = "limit" | "goal";
@@ -79,6 +79,9 @@ export function TrackerSettings({ id }: { id: string }) {
   const [limitForms, setLimitForms] = useState(() => (tracker?.limits ?? []).map(toForm));
   const [goalForms, setGoalForms] = useState(() => (tracker?.goals ?? []).map(toForm));
   const [history, setHistory] = useState(() => toHistoryForm(tracker?.history ?? []));
+  // What's on hand now, as shown when the screen opened: saving it unchanged keeps the count as it was entered.
+  const [shownLeft] = useState(() => (tracker?.inventory ? String(inventoryLeft(eventsFor(id), tracker.inventory, Date.now())) : null));
+  const [inventoryText, setInventoryText] = useState<string | null>(shownLeft);
   const [error, setError] = useState<string | null>(null);
   const [confirmDelete, setConfirmDelete] = useState(false);
 
@@ -101,7 +104,13 @@ export function TrackerSettings({ id }: { id: string }) {
     if (clash) return setError(clash);
     const versions = fromHistoryForm(history, Date.now());
     if (typeof versions === "string") return setError(versions);
-    await updateTracker(id, { name: name.trim(), limits, goals, history: withChange(tracker!, versions, limits, goals, Date.now()) });
+    let inventory: Inventory | undefined;
+    if (inventoryText !== null) {
+      const count = parseNumber(inventoryText);
+      if (!Number.isFinite(count)) return setError("Enter how much you have on hand now.");
+      inventory = tracker!.inventory && inventoryText === shownLeft ? tracker!.inventory : { count, at: Date.now() };
+    }
+    await updateTracker(id, { name: name.trim(), limits, goals, history: withChange(tracker!, versions, limits, goals, Date.now()), inventory });
     await moveTracker(id, groupId || undefined);
     showToast("Saved");
     goBack(`/t/${id}`);
@@ -141,6 +150,7 @@ export function TrackerSettings({ id }: { id: string }) {
 
         <RollingList kind="limit" forms={limitForms} onChange={setLimitForms} />
         <RollingList kind="goal" forms={goalForms} onChange={setGoalForms} />
+        <InventoryEditor text={inventoryText} onChange={setInventoryText} />
         <HistoryEditor history={history} onChange={setHistory} current={{ limits: limitForms, goals: goalForms }} />
 
         {error && <p class="error">{error}</p>}
@@ -226,6 +236,35 @@ function RollingEditor(props: { kind: Kind; title: string; form: RollingForm; on
           )}
         </p>
       )}
+    </section>
+  );
+}
+
+/**
+ * How much is on hand, if it's kept track of (null if not): each entry logged takes from it, so it
+ * can be checked against what's really left to catch one that was forgotten.
+ */
+function InventoryEditor({ text, onChange }: { text: string | null; onChange: (text: string | null) => void }) {
+  if (text === null) {
+    return (
+      <button type="button" class="btn block" onClick={() => onChange("")}>
+        <Icon name="plus" /> Keep track of inventory
+      </button>
+    );
+  }
+  return (
+    <section class="card limit-editor">
+      <div class="toggle-row">
+        <strong>Inventory</strong>
+        <button type="button" class="icon-btn" onClick={() => onChange(null)} aria-label="Stop keeping track of inventory">
+          <Icon name="trash" />
+        </button>
+      </div>
+      <label class="field">
+        On hand now
+        <input class="input" inputMode="decimal" value={text} onInput={(e) => onChange(e.currentTarget.value)} />
+      </label>
+      <p class="hint">Each entry you log from now on takes from this. Compare it with what you really have to spot one you forgot to log, and correct it here any time.</p>
     </section>
   );
 }

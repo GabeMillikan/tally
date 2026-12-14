@@ -22,6 +22,7 @@ const grouped: Tracker & { id: string } = {
   createdAt: 1_700_000_050_000,
   groupId: "g1",
   goals: [{ value: 2, window: 7, unit: "day" }],
+  inventory: { count: 12.5, at: 1_700_150_000_000 },
   history: [{ until: 1_700_100_000_000 }, { until: 1_700_200_000_000, goals: [{ value: 1, window: 7, unit: "day" }], limits: [{ value: 9, window: 1, unit: "day" }] }],
 };
 const entry: UsageEvent & { id: string } = { id: "e1", type: "event", trackerId: "t1", ts: 1_700_000_100_000, amount: 1.5 };
@@ -101,6 +102,8 @@ describe("backup", () => {
       JSON.stringify({ ...valid, trackers: [{ ...valid.trackers[0], history: [{ until: "yesterday" }] }] }),
       JSON.stringify({ ...valid, trackers: [{ ...valid.trackers[0], history: [{ until: 2 }, { until: 1 }] }] }),
       JSON.stringify({ ...valid, trackers: [{ ...valid.trackers[0], history: [{ until: 1, goals: [{ value: 0, window: 1, unit: "day" }] }] }] }),
+      JSON.stringify({ ...valid, trackers: [{ ...valid.trackers[0], inventory: 10 }] }),
+      JSON.stringify({ ...valid, trackers: [{ ...valid.trackers[0], inventory: { count: "10", at: 1 } }] }),
       JSON.stringify({ ...valid, groups: "nope" }),
       JSON.stringify({ ...valid, groups: [{ ...valid.groups[0], name: "" }] }),
       JSON.stringify({ ...valid, groups: [{ ...valid.groups[0], id: "t1" }] }),

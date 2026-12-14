@@ -7,7 +7,7 @@
 // a later moment once that moment comes, and one spread over a period as the period goes by.
 
 import { signal } from "@preact/signals";
-import { isSpan, type Goal, type Limit, type Rolling, type Tracker, type UsageEvent } from "./model";
+import { isSpan, type Goal, type Inventory, type Limit, type Rolling, type Tracker, type UsageEvent } from "./model";
 
 export type Unit = "hour" | "day" | "week" | "month";
 
@@ -402,6 +402,15 @@ export function limitMilestones(events: UsageEvent[], limit: Limit, now: number,
 function roomUnder(events: UsageEvent[], limit: Limit, at: number, atLeast: number): number {
   const room = roundAmount(limit.value - totalSoFar(events, at - windowMs(limit), at));
   return Math.max(atLeast, Math.floor(roundAmount(room / MIN_AMOUNT)) * MIN_AMOUNT);
+}
+
+/**
+ * How much is left on hand at `now`: the count entered, less everything logged after it was (only
+ * what has happened by `now`, so not entries logged ahead of time). Below 0 if more was logged than
+ * there was.
+ */
+export function inventoryLeft(events: UsageEvent[], inventory: Inventory, now: number): number {
+  return roundAmount(inventory.count - totalSoFar(events, inventory.at + 1, now));
 }
 
 export interface GoalStatus {
