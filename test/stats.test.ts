@@ -22,6 +22,7 @@ import {
   lastLogged,
   inventoryLeft,
   limitMilestones,
+  peakRollingTotal,
   limitStatus,
   nextGoalDue,
   roomFor,
@@ -284,6 +285,28 @@ describe("whenTotalAtMost", () => {
   it("ignores float noise in decimal amounts", () => {
     const small = [ev(at(2026, 12, 2, 8), 0.1), ev(at(2026, 12, 2, 9), 0.2)];
     expect(whenTotalAtMost(small, { value: 0.3, window: 1, unit: "day" }, now, 0.3 - 0.1)).toBe(at(2026, 12, 3, 8) + 1);
+  });
+});
+
+describe("peakRollingTotal", () => {
+  const limit: Limit = { value: 4, window: 2, unit: "day" };
+  const events = [ev(at(2026, 12, 1, 9), 2), ev(at(2026, 12, 2, 9), 1), ev(at(2026, 12, 2, 20), 1), ev(at(2026, 12, 3, 12), 3)];
+  const day = (d: number) => [at(2026, 12, d, 0), at(2026, 12, d + 1, 0) - 1] as const;
+
+  it("is the most within the window at any moment in the stretch, not just at its end", () => {
+    const now = at(2026, 12, 6, 0);
+    // Dec 2: all 4 by 8pm. Dec 3: the 2 from Dec 1 drops out at 9am, then 3 more at noon.
+    expect(peakRollingTotal(events, limit, ...day(2), now)).toBe(4);
+    expect(peakRollingTotal(events, limit, ...day(3), now)).toBe(5);
+    // Nothing logged on Dec 4 or 5: what's still in the window as each begins.
+    expect(peakRollingTotal(events, limit, ...day(4), now)).toBe(5);
+    expect(peakRollingTotal(events, limit, ...day(5), now)).toBe(3);
+  });
+
+  it("stops at now, and is null for a stretch after it", () => {
+    const now = at(2026, 12, 3, 11);
+    expect(peakRollingTotal(events, limit, ...day(3), now)).toBe(4);
+    expect(peakRollingTotal(events, limit, ...day(4), now)).toBeNull();
   });
 });
 

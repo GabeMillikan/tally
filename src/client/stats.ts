@@ -286,6 +286,30 @@ export function sumSince(events: UsageEvent[], from: number, to = Infinity): num
   return roundAmount(total);
 }
 
+/**
+ * The highest the total within `rolling`'s window got at any moment from `from` through `to`
+ * (inclusive, and only up to `now`): how close it came to a limit then. The total only rises as an
+ * entry is logged (or as one spread over a period goes on, until it ends), so the peak is at one of
+ * those moments or at either end. Null if `from` is after `now`. `events` must be sorted by ts.
+ */
+export function peakRollingTotal(events: UsageEvent[], rolling: Rolling, from: number, to: number, now: number): number | null {
+  const last = Math.min(to, now);
+  if (from > last) return null;
+  const span = windowMs(rolling);
+  const at = (t: number) => totalSoFar(events, t - span, t);
+  let peak = Math.max(at(from), at(last));
+  // The first entry ending at or after `from`.
+  let lo = 0;
+  let hi = events.length;
+  while (lo < hi) {
+    const mid = (lo + hi) >> 1;
+    if (events[mid].ts < from) lo = mid + 1;
+    else hi = mid;
+  }
+  for (let i = lo; i < events.length && events[i].ts <= last; i++) peak = Math.max(peak, at(events[i].ts));
+  return peak;
+}
+
 /** Length of a limit's or goal's rolling window in ms. */
 export function windowMs(rolling: Rolling): number {
   return rolling.window * (rolling.unit === "hour" ? HOUR_MS : DAY_MS);

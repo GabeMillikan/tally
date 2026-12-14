@@ -22,6 +22,7 @@ import {
   lastLogged,
   inventoryLeft,
   limitMilestones,
+  peakRollingTotal,
   limitStatus,
   periodStart,
   rollingAverage,
@@ -425,6 +426,33 @@ function TrendsTab({ tracker, events }: { tracker: WithId<Tracker>; events: Usag
   }, [range, grouping, view.first, view.chartNow, events, nowMs, dataStart, tracker.limits, tracker.goals, tracker.history, startHour]);
   const chartKey = `${range}-${grouping}-${latest ? "latest" : view.first}`;
 
+  // For each limit, the most there was within its window at any moment in each column, against the
+  // limit then: how close it came, which a limit longer than the columns (e.g. 100 in 30 days on a
+  // daily chart) can't show on the totals above.
+  const limitCharts = useMemo(() => {
+    const windows = [...new Map((tracker.limits ?? []).map((l) => [windowMs(l), l])).values()].sort((a, b) => windowMs(a) - windowMs(b));
+    return windows.map((rolling) => {
+      const span = windowMs(rolling);
+      const points: ChartPoint[] = data.points.map((p, i) => {
+        const from = shiftColumns(grouping, view.first, i);
+        const to = Math.min(shiftColumns(grouping, view.first, i + 1) - 1, view.chartNow);
+        const applied = settingsAt(tracker, to >= nowMs ? Infinity : to).limits.filter((l) => windowMs(l) === span);
+        return {
+          label: p.label,
+          title: p.title,
+          total: peakRollingTotal(events, rolling, from, to, nowMs) ?? 0,
+          avg: null,
+          limit: applied.length ? Math.min(...applied.map((l) => l.value)) : null,
+          goal: null,
+        };
+      });
+      const share = (p: ChartPoint) => (p.limit! > 0 ? p.total / p.limit! : p.total > 0 ? Infinity : 0);
+      const closest = points.reduce<ChartPoint | null>((best, p) => (p.limit !== null && (!best || share(p) > share(best)) ? p : best), null);
+      const over = points.filter((p) => p.limit !== null && p.total > p.limit).length;
+      return { rolling, points, closest, over };
+    });
+  }, [data, grouping, view.first, view.chartNow, events, nowMs, tracker.limits, tracker.history]);
+
   // Away from the latest columns, the tiles compare what's shown with as long a stretch just before it.
   const page = useMemo(() => {
     if (latest) return null;
@@ -561,8 +589,40 @@ function TrendsTab({ tracker, events }: { tracker: WithId<Tracker>; events: Usag
           <Chart key={chartKey} points={data.points} totalLabel="Total" avgLabel={data.config.avgLabel} labelEvery={data.config.labelEvery} onPage={go} entered={moved} />
         )}
       </div>
+      {limitCharts.map(({ rolling, points, closest, over }) => (
+        <div class="card limit-chart" key={windowMs(rolling)}>
+          <div class="limit-chart-head">
+            <strong>Limit for the {windowLabel(rolling).toLowerCase()}</strong>
+            {closest && (
+              <span class={`small ${over ? "over" : "muted"}`}>
+                {over
+                  ? `Over in ${over} of ${points.length} ${COLUMN_NAMES[grouping]}`
+                  : `Closest: ${formatAmount(closest.total)} of ${formatAmount(closest.limit!)}${closest.limit! > 0 ? ` (${Math.round((closest.total / closest.limit!) * 100)}%)` : ""}`}
+              </span>
+            )}
+          </div>
+          <p class="muted small">Each column is the most there was in any {inWindow(rolling)} ending in it.</p>
+          <Chart
+            key={`${chartKey}-${windowMs(rolling)}`}
+            points={points}
+            totalLabel={`Most in any ${inWindow(rolling)}`}
+            labelEvery={data.kind === "hour" ? 1 : data.config.labelEvery}
+            onPage={go}
+            entered={moved}
+            flagOver
+          />
+        </div>
+      ))}
     </main>
   );
+}
+
+/** What the chart's columns are, for "Over in 3 of 30 days". */
+const COLUMN_NAMES: Record<Grouping, string> = { "1m": "minutes", "5m": "5-minute spans", "15m": "15-minute spans", hour: "hours", day: "days", week: "weeks", month: "months" };
+
+/** "day", "24 hours", "30 days": a rolling window's length, as in "any 30 days". */
+function inWindow(rolling: Rolling): string {
+  return rolling.window === 1 ? rolling.unit : `${formatAmount(rolling.window)} ${rolling.unit}s`;
 }
 
 /** Moves a column's start by `n` columns of `grouping`. */

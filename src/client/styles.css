@@ -1037,6 +1037,23 @@ p {
   font-weight: 600;
 }
 
+.limit-chart > p {
+  margin: 2px 0 10px;
+}
+
+.limit-chart-head {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  align-items: baseline;
+  gap: 4px 12px;
+}
+
+.limit-chart-head .over {
+  color: var(--critical-text);
+  font-weight: 600;
+}
+
 .legend {
   display: flex;
   flex-wrap: wrap;
