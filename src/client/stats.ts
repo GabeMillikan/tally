@@ -382,17 +382,26 @@ export interface Milestone {
 /**
  * When a limit frees up, if nothing more is logged: room for `amount` (if given), half of the limit,
  * and all of it. Only those still ahead, soonest first; one that lands at the same moment as an
- * earlier one is left out. Empty if `amount` (or with none, what's logged already) fits now.
+ * earlier one is left out. Empty if `amount` (or with none, what's logged already) fits now. The
+ * first is labelled with all the room there is then, which can be more than `amount` when an entry
+ * aging out all at once frees up a lot together.
  */
 export function limitMilestones(events: UsageEvent[], limit: Limit, now: number, amount: number | null): Milestone[] {
   if (limitStatus(events, limit, now, amount ?? 0)?.state !== "over") return [];
+  const fits = amount === null ? null : whenTotalAtMost(events, limit, now, limit.value - amount);
   const candidates = [
-    { label: `Room for ${formatAmount(amount ?? 0)}`, at: amount === null ? null : whenTotalAtMost(events, limit, now, limit.value - amount) },
+    { label: `Room for ${formatAmount(fits === null ? 0 : roomUnder(events, limit, fits, amount!))}`, at: fits },
     { label: "Half reset", at: whenTotalAtMost(events, limit, now, limit.value / 2) },
     { label: "Full reset", at: whenTotalAtMost(events, limit, now, 0) },
   ];
   const ahead = candidates.filter((m): m is Milestone => m.at !== null && m.at > now).sort((a, b) => a.at - b.at);
   return ahead.filter((m, i) => i === 0 || m.at !== ahead[i - 1].at);
+}
+
+/** The room under a limit at `at`, rounded down to what can be shown, and never under `atLeast` (float noise). */
+function roomUnder(events: UsageEvent[], limit: Limit, at: number, atLeast: number): number {
+  const room = roundAmount(limit.value - totalSoFar(events, at - windowMs(limit), at));
+  return Math.max(atLeast, Math.floor(roundAmount(room / MIN_AMOUNT)) * MIN_AMOUNT);
 }
 
 export interface GoalStatus {
