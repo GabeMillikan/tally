@@ -25,6 +25,10 @@ interface Props {
   onPage?: (direction: "back" | "forward") => void;
   /** Which way the chart was paged to show these columns, so it slides in from that side. */
   entered?: "back" | "forward" | null;
+  /** Columns over their limit show red, for a chart of how close each came to it. */
+  flagOver?: boolean;
+  /** The limit line's name in the legend and readout. */
+  limitLabel?: string;
 }
 
 /** How far a swipe goes, in px, before it pages: far enough not to be a tap, and mostly sideways. */
@@ -38,7 +42,7 @@ const PAD = { top: 12, right: 6, bottom: 22, left: 34 };
  */
 const MIN_TOP = 0.003;
 
-export function Chart({ points, totalLabel, avgLabel, labelEvery, onPage, entered }: Props) {
+export function Chart({ points, totalLabel, avgLabel, labelEvery, onPage, entered, flagOver, limitLabel = "Limit" }: Props) {
   const ref = useRef<HTMLDivElement>(null);
   const [width, setWidth] = useState(320);
   const [selected, setSelected] = useState(points.length - 1);
@@ -91,7 +95,7 @@ export function Chart({ points, totalLabel, avgLabel, labelEvery, onPage, entere
         )}
         {point?.limit !== null && point?.limit !== undefined && (
           <span>
-            Limit <b>{formatAmount(point.limit)}</b>
+            {limitLabel} <b>{formatAmount(point.limit)}</b>
           </span>
         )}
         {point?.goal !== null && point?.goal !== undefined && (
@@ -136,7 +140,11 @@ export function Chart({ points, totalLabel, avgLabel, labelEvery, onPage, entere
           ))}
           <rect x={PAD.left + slot * selected} y={PAD.top} width={slot} height={plotH} rx="4" fill="var(--surface-2)" />
           {points.map((p, i) =>
-            p.total > 0 ? <path key={i} d={columnPath(x(i) - barW / 2, baseline, barW, baseline - y(p.total))} fill="var(--accent)" /> : null,
+            p.total > 0 ? <path
+                key={i}
+                d={columnPath(x(i) - barW / 2, baseline, barW, baseline - y(p.total))}
+                fill={flagOver && p.limit !== null && p.total > p.limit ? "var(--critical)" : "var(--accent)"}
+              /> : null,
           )}
           {limitPath && <path d={limitPath} fill="none" stroke="var(--critical)" stroke-width="1.5" stroke-dasharray="5 4" />}
           {/* Dotted, not dashed, so it's told from the limit by more than its color. */}
@@ -168,7 +176,7 @@ export function Chart({ points, totalLabel, avgLabel, labelEvery, onPage, entere
         )}
         {hasLimit && (
           <span>
-            <i class="key key-limit" /> Limit
+            <i class="key key-limit" /> {limitLabel}
           </span>
         )}
         {hasGoal && (
