@@ -7,7 +7,8 @@ import { Settings } from "./settings";
 import { pendingChanges, phase, signIn, signUp } from "./store";
 import { TrackerSettings } from "./tracker-settings";
 import { TrackerScreen } from "./tracker";
-import { Icon, ToastView, goBack, route, showToast } from "./ui";
+import { Landing, TechPage } from "./site";
+import { Icon, ToastView, goBack, navigate, page, route, showToast } from "./ui";
 
 export function App() {
   return (
@@ -19,14 +20,18 @@ export function App() {
 }
 
 function Screen() {
-  switch (phase.value) {
-    case "loading":
-      return null;
-    case "signedOut":
-      return <Gate />;
-    case "ready":
-      return <Router />;
-  }
+  if (phase.value === "loading") return null;
+  if (page.value === "/tech") return <TechPage />;
+  if (page.value === "/about") return <Landing />;
+  return phase.value === "ready" ? <Router /> : <SignedOut />;
+}
+
+/** The welcome page, or the screens it opens to sign in or create an account. */
+function SignedOut() {
+  const [first] = route.value;
+  if (first === "login") return <Gate />;
+  if (first === "create") return <CreateAccount onBack={() => goBack()} />;
+  return <Landing />;
 }
 
 function Router() {
@@ -46,18 +51,20 @@ function Router() {
   return <Home />;
 }
 
+/** Signing in, from the welcome page. */
 function Gate() {
-  const [creating, setCreating] = useState(false);
-  if (creating) return <CreateAccount onBack={() => setCreating(false)} />;
   return (
     <main class="gate">
+      <button class="icon-btn gate-back" onClick={() => goBack()} aria-label="Back">
+        <Icon name="back" />
+      </button>
       <img class="logo" src="/icons/icon-192.png" alt="" />
       <div class="stack">
-        <h1>Tally</h1>
-        <p class="lede">Keep count of the things you want to cut back on, or keep up with. Set limits and goals, watch your trends, and change at your own pace.</p>
+        <h1>Welcome back</h1>
+        <p class="lede">Sign in with your account key. Your password manager may fill it in for you.</p>
       </div>
-      <SignInForm />
-      <button class="btn ghost" onClick={() => setCreating(true)}>
+      <SignInForm onDone={enterApp} />
+      <button class="btn ghost" onClick={() => navigate("/create", true)}>
         New here? Create an account
       </button>
       <div class="note">
@@ -69,6 +76,11 @@ function Gate() {
       </div>
     </main>
   );
+}
+
+/** Leaves the sign-in or sign-up screen for the app's home screen, once signed in. */
+function enterApp() {
+  navigate("/", true);
 }
 
 /** Shown when the session ended but this device still has the account's data. */
@@ -152,6 +164,7 @@ function CreateAccount(props: { onBack: () => void }) {
     try {
       const result = await signUp(accountKey);
       if (result === "taken") setError("That key is already in use. Sign in with it instead.");
+      else enterApp();
     } catch (err) {
       console.error(err);
       setError("Couldn't reach the server. Check your connection and try again.");
@@ -171,6 +184,9 @@ function CreateAccount(props: { onBack: () => void }) {
 
   return (
     <main class="gate">
+      <button class="icon-btn gate-back" onClick={props.onBack} disabled={busy} aria-label="Back">
+        <Icon name="back" />
+      </button>
       <div class="stack">
         <h1>Your account key</h1>
         <p class="lede">
@@ -216,8 +232,8 @@ function CreateAccount(props: { onBack: () => void }) {
           {busy ? "Creating account…" : "I've saved it, continue"}
         </button>
       </form>
-      <button class="btn ghost" onClick={props.onBack} disabled={busy}>
-        Back
+      <button class="btn ghost" onClick={() => navigate("/login", true)} disabled={busy}>
+        Already have an account? Sign in
       </button>
     </main>
   );

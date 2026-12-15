@@ -15,7 +15,7 @@ export function Home() {
 
   return (
     <div class="screen">
-      <TopBar title="Tally">
+      <TopBar title="Tally" brand>
         <SyncIndicator />
         {list.length > 1 && (
           <button class="icon-btn" onClick={() => setReordering(true)} aria-label="Reorder trackers and groups">

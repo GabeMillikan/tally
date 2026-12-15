@@ -44,7 +44,29 @@ const png = (opts, size, name) =>
     .png({ compressionLevel: 9 })
     .toFile(new URL(name, dir).pathname.replace(/^\/(\w:)/, "$1"));
 
+// The picture shown with links to Tally (Open Graph): the icon and the tagline on the icon's blue.
+function socialCard() {
+  const icon = svg({ rounded: true }).replace("<svg ", '<svg x="84" y="165" width="300" height="300" ').replace(/id="(bg|glow)"/g, 'id="icon-$1"').replace(/url\(#(bg|glow)\)/g, "url(#icon-$1)");
+  const font = "font-family=\"Segoe UI, Helvetica Neue, Arial, sans-serif\"";
+  return `<svg xmlns="http://www.w3.org/2000/svg" width="1200" height="630" viewBox="0 0 1200 630">
+<defs>
+<linearGradient id="card" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#173f9e"/><stop offset="1" stop-color="#0b1f55"/></linearGradient>
+<radialGradient id="shine" cx="0.25" cy="0.3" r="0.7"><stop offset="0" stop-color="#4b9bff" stop-opacity="0.45"/><stop offset="1" stop-color="#4b9bff" stop-opacity="0"/></radialGradient>
+</defs>
+<rect width="1200" height="630" fill="url(#card)"/>
+<rect width="1200" height="630" fill="url(#shine)"/>
+${icon}
+<text x="440" y="275" ${font} font-size="104" font-weight="800" fill="#fff" letter-spacing="-3">Tally</text>
+<text x="444" y="345" ${font} font-size="37" font-weight="600" fill="#fff">Keep count. Change at your own pace.</text>
+<text x="444" y="408" ${font} font-size="30" fill="#b9cdf5">Limits, goals and trends for anything you track.</text>
+<text x="444" y="450" ${font} font-size="30" fill="#b9cdf5">End-to-end encrypted. Works offline.</text>
+</svg>`;
+}
+
 writeFileSync(new URL("favicon.svg", dir), svg({ rounded: true }) + "\n");
+await sharp(Buffer.from(socialCard()))
+  .png({ compressionLevel: 9 })
+  .toFile(new URL("og.png", dir).pathname.replace(/^\/(\w:)/, "$1"));
 await Promise.all([
   png({ rounded: true }, 192, "icon-192.png"),
   png({ rounded: true }, 512, "icon-512.png"),

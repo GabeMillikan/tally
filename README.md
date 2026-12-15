@@ -4,6 +4,14 @@ A small, mobile-first PWA for tracking usage of things you want to cut back on (
 
 Runs entirely on the Cloudflare free tier: one Worker (API + static assets) and one D1 database.
 
+## Pages
+
+- `/`: the app once signed in. Signed out, it's the welcome page: what Tally does, privacy, how to install it, and sign up or sign in.
+- `/about`: the welcome page, signed in or out. The app's home screen links to it from its title, and Settings from About.
+- `/tech`: how Tally is built: architecture, stack, encryption, sync and delivery.
+
+Both have real paths (the app's own screens are in the hash), and the Worker serves them with their own title and description, for link previews and search results.
+
 ## Features
 
 - A list of trackers, which you can reorder on the home screen (drag the handles, or use the arrow keys). Each one has a log screen with a calculator-style numpad. The amount is a plain number (default 1) in whatever unit you like.
@@ -62,6 +70,7 @@ src/client/     Preact PWA
   store.ts      IndexedDB storage, sync engine, sign-in flow
   backup.ts     Export and import file format
   stats.ts      Bucketing, rolling averages and rolling limits
+  site.tsx      The welcome page and How it's built
 public/         Manifest, icons, service worker, security headers
 migrations/     D1 schema
 ```

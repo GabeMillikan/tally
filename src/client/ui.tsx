@@ -7,22 +7,44 @@ import { isSpan, type Rolling, type Tracker, type UsageEvent } from "./model";
 import type { Crossings, GoalStatus, LimitStatus, Milestone } from "./stats";
 import { daysBetween, formatAmount, startOf } from "./stats";
 
-// ---------- Routing (hash based, so the static asset server needs no route config) ----------
+// ---------- Routing ----------
+// The app's screens are in the hash (#/t/<id>), so the static asset server needs no route config.
+// The pages about Tally have real paths, so they can be linked to: see PAGES.
 
 function parseHash(): string[] {
   return location.hash.replace(/^#\/?/, "").split("/").filter(Boolean).map(decodeURIComponent);
 }
 
-/** Drops the screen from the URL, leaving the home screen. */
-function resetToHome(): void {
-  if (location.hash) history.replaceState(null, "", location.pathname + location.search);
+/** Pages with their own address: what Tally is (also the signed-out home page), and how it's built. */
+export const PAGES = ["/about", "/tech"] as const;
+export type Page = "/" | (typeof PAGES)[number];
+
+/** The page at this address; "/" (the app, or the welcome page when signed out) for any other path. */
+function parsePage(): Page {
+  const path = location.pathname.replace(/\/+$/, "") || "/";
+  return (PAGES as readonly string[]).includes(path) ? (path as Page) : "/";
+}
+
+/** Drops the screen from the URL, leaving `page` (by default, this one) with no screen open. */
+function resetToHome(page: Page = parsePage()): void {
+  if (location.hash || location.pathname !== page) history.replaceState(null, "", page + location.search);
 }
 
 // Opening the app lands on the home screen: on launch, and when it comes back from a while in the background.
 resetToHome();
 
 export const route = signal(parseHash());
-addEventListener("hashchange", () => (route.value = parseHash()));
+export const page = signal(parsePage());
+
+function readLocation(): void {
+  route.value = parseHash();
+  page.value = parsePage();
+}
+addEventListener("hashchange", readLocation);
+addEventListener("popstate", readLocation);
+
+/** Whether this is the installed app, rather than a browser tab. */
+export const installed = matchMedia("(display-mode: standalone)").matches || (navigator as { standalone?: boolean }).standalone === true;
 
 /**
  * How long the app can be in the background and still come back to the screen it was on. This also
@@ -37,8 +59,10 @@ document.addEventListener("visibilitychange", () => {
     return;
   }
   if (Date.now() - hiddenAt < RESUME_WITHIN) return;
-  resetToHome();
-  route.value = parseHash();
+  // The installed app goes back to its home screen. A browser tab stays on the page it was showing,
+  // which may be one someone was linked to.
+  resetToHome(installed ? "/" : parsePage());
+  readLocation();
   scrollTo(0, 0);
   if (import.meta.env.PROD) void reloadIfUpdated();
 });
@@ -51,13 +75,43 @@ function closeKeyboard(): void {
   if (document.activeElement instanceof HTMLElement) document.activeElement.blur();
 }
 
-/** Opens a screen, at its top. */
+/** Opens a screen of the app, at its top. */
 export function navigate(path: string, replace = false): void {
+  go(path === "/" ? "/" : `/#${path}`, replace);
+}
+
+/** Opens one of the PAGES, or with "/", the app (or when signed out, the welcome page). */
+export function openPage(path: Page, replace = false): void {
+  go(path, replace);
+}
+
+function go(url: string, replace: boolean): void {
   closeKeyboard();
-  if (replace) history.replaceState(history.state, "", `#${path}`);
-  else history.pushState({ inApp: true }, "", `#${path}`);
-  route.value = parseHash();
+  if (replace) history.replaceState(history.state, "", url);
+  else history.pushState({ inApp: true }, "", url);
+  readLocation();
   scrollTo(0, 0);
+}
+
+/**
+ * A link to one of the PAGES that opens it without reloading. Modified clicks (a new tab, say)
+ * are left to the browser, since it's a real address.
+ */
+export function PageLink(props: { to: Page; class?: string; children: ComponentChildren; "aria-label"?: string }) {
+  return (
+    <a
+      href={props.to}
+      class={props.class}
+      aria-label={props["aria-label"]}
+      onClick={(e) => {
+        if (e.button !== 0 || e.metaKey || e.ctrlKey || e.shiftKey || e.altKey) return;
+        e.preventDefault();
+        openPage(props.to);
+      }}
+    >
+      {props.children}
+    </a>
+  );
 }
 
 /** Leaves this screen and the one it was opened from, e.g. a settings screen after deleting what it was for. */
@@ -296,7 +350,8 @@ export function ToastView() {
 
 // ---------- Layout ----------
 
-export function TopBar(props: { title: string; back?: () => void; children?: ComponentChildren }) {
+/** A screen's top bar. With `brand`, the title is the app's name and logo, linking to what Tally is. */
+export function TopBar(props: { title: string; back?: () => void; brand?: boolean; children?: ComponentChildren }) {
   return (
     <header class="bar">
       {props.back && (
@@ -304,7 +359,16 @@ export function TopBar(props: { title: string; back?: () => void; children?: Com
           <Icon name="back" />
         </button>
       )}
-      <h1>{props.title}</h1>
+      {props.brand ? (
+        <h1 class="bar-brand">
+          <PageLink to="/about" class="brand" aria-label={`${props.title}: about this app`}>
+            <img src="/icons/favicon.svg" alt="" width={28} height={28} />
+            {props.title}
+          </PageLink>
+        </h1>
+      ) : (
+        <h1>{props.title}</h1>
+      )}
       {props.children}
     </header>
   );
@@ -481,6 +545,23 @@ const ICONS: Record<string, string> = {
   clock: "M21 12a9 9 0 11-18 0 9 9 0 0118 0z M12 7v5l3 3",
   check: "M5 12.5l4.5 4.5L19 7.5",
   target: "M21 12a9 9 0 11-18 0 9 9 0 0118 0z M16 12a4 4 0 11-8 0 4 4 0 018 0z M12 12h.01",
+  // For the pages about Tally.
+  chart: "M3 20h18 M7 16v-4 M12 16V6 M17 16v-7",
+  tap: "M21 12a9 9 0 11-18 0 9 9 0 0118 0z M12 8v8 M8 12h8",
+  cloud: "M7 18h10a4 4 0 00.5-7.97A6 6 0 006.2 9.1 4.5 4.5 0 007 18z M9.5 13.5l2 2 3.5-3.5",
+  key: "M7.5 16a4.5 4.5 0 100-9 4.5 4.5 0 000 9z M12 11.5h9 M18 11.5v3 M21 11.5v2.5",
+  eyeOff: "M3 3l18 18 M10.6 6.1A10 10 0 0112 6c5 0 9 4.5 10 6-.5.8-1.6 2.3-3.2 3.6 M6.6 6.6C4.4 8 2.9 10.2 2 12c1 1.5 5 6 10 6 1.6 0 3-.4 4.3-1.1 M9.9 9.9a3 3 0 004.2 4.2",
+  download: "M12 4v11 M7 10l5 5 5-5 M5 20h14",
+  phone: "M8 2h8a2 2 0 012 2v16a2 2 0 01-2 2H8a2 2 0 01-2-2V4a2 2 0 012-2z M11 18h2",
+  server: "M4 4h16v6H4z M4 14h16v6H4z M8 7h.01 M8 17h.01",
+  code: "M8 6l-6 6 6 6 M16 6l6 6-6 6",
+  arrow: "M5 12h14 M13 6l6 6-6 6",
+  external: "M14 4h6v6 M20 4l-9 9 M18 14v6H4V6h6",
+  bolt: "M13 2L4 14h7l-1 8 9-12h-7z",
+  sync: "M20 11a8 8 0 00-14.9-3.9 M4 4v4h4 M4 13a8 8 0 0014.9 3.9 M20 20v-4h-4",
+  database: "M4 6c0-1.7 3.6-3 8-3s8 1.3 8 3-3.6 3-8 3-8-1.3-8-3z M4 6v12c0 1.7 3.6 3 8 3s8-1.3 8-3V6 M4 12c0 1.7 3.6 3 8 3s8-1.3 8-3",
+  rocket: "M5 15c-1.5 1.5-2 5-2 5s3.5-.5 5-2 M9 15l-3-3c1-4 4.5-9 13-9 0 8.5-5 12-9 13z M15 9h.01",
+  test: "M9 3h6 M10 3v6L4.5 18.5A1.7 1.7 0 006 21h12a1.7 1.7 0 001.5-2.5L14 9V3 M7 15h10",
 };
 
 export function Icon({ name }: { name: keyof typeof ICONS | string }) {
