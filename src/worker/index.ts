@@ -56,7 +56,40 @@ async function route(request: Request, env: Env, url: URL): Promise<Response> {
     if (pathname === "/api/sync" && method === "POST") return withCookies(await sync(request, env, session.userId), ...session.cookies);
     if (pathname === "/api/account" && method === "DELETE") return deleteAccount(env, session.userId);
   }
+
+  const meta = PAGE_META[pathname];
+  if (meta && (method === "GET" || method === "HEAD")) return page(request, env, url, meta);
   throw new HttpError(404, "Not found");
+}
+
+// ---------------------------------------------------------------------------------------------
+// Pages about Tally (see `run_worker_first` in wrangler.jsonc). Each is the app's page, as the asset
+// server would serve it, with that page's own title and description, for search results and link
+// previews, which don't run the app's script.
+
+const PAGE_META: Record<string, { title: string; description: string }> = {
+  "/about": {
+    title: "Tally: keep count, change at your own pace",
+    description: "Track usage, set limits and goals, and change at your own pace. End-to-end encrypted.",
+  },
+  "/tech": {
+    title: "How Tally is built",
+    description:
+      "A local-first, end-to-end encrypted PWA: TypeScript and Preact on the device, Cloudflare Workers and D1 at the edge, on the free tier.",
+  },
+};
+
+async function page(request: Request, env: Env, url: URL, meta: { title: string; description: string }): Promise<Response> {
+  const app = await env.ASSETS.fetch(new Request(new URL("/", url), { method: request.method }));
+  const content = (value: string) => ({ element: (el: Element) => void el.setAttribute("content", value) });
+  const rewritten = new HTMLRewriter()
+    .on("title", { element: (el) => void el.setInnerContent(meta.title) })
+    .on('meta[name="description"]', content(meta.description))
+    .on('meta[property="og:title"]', content(meta.title))
+    .on('meta[property="og:description"]', content(meta.description))
+    .on('meta[property="og:url"]', content(url.origin + url.pathname))
+    .transform(app);
+  return new Response(rewritten.body, rewritten); // A copy, whose headers can be changed.
 }
 
 // ---------------------------------------------------------------------------------------------

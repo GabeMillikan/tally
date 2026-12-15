@@ -2,7 +2,7 @@ import { useRef, useState } from "preact/hooks";
 import { BackupError, parseBackup, type ParsedBackup } from "./backup";
 import { DAY_START_HOURS, DEFAULT_DAY_START_HOUR, dayStartHour, toDateInput } from "./stats";
 import { deleteAccount, exportBackup, importBackup, pendingChanges, signOut, syncNow, syncState, updateSettings } from "./store";
-import { TopBar, checkForUpdate, formatRelease, goBack, navigate, reloadToUpdate, showToast } from "./ui";
+import { Icon, PageLink, TopBar, checkForUpdate, formatRelease, goBack, navigate, reloadToUpdate, showToast } from "./ui";
 
 export function Settings() {
   return (
@@ -24,6 +24,20 @@ export function Settings() {
               The server knows roughly how many records you have, how big they are, and when your device syncs, which may hint at how much
               you log. Your account key never leaves your device.
             </p>
+          </div>
+        </section>
+        <section class="settings-group">
+          <h2 class="section-title">About</h2>
+          <div class="card link-list">
+            <PageLink to="/about" class="link-row">
+              What Tally is <Icon name="chevron" />
+            </PageLink>
+            <PageLink to="/tech" class="link-row">
+              How it's built <Icon name="chevron" />
+            </PageLink>
+            <a href="https://github.com/GabeMillikan/tally" target="_blank" rel="noopener" class="link-row">
+              Source code on GitHub <Icon name="external" />
+            </a>
           </div>
         </section>
         <ReleaseSection />
