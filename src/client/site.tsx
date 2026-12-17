@@ -233,6 +233,7 @@ export function Landing() {
             </Feature>
             <Feature icon="chart" title="Trends that tell the truth">
               Hourly, daily, weekly and monthly charts, compared with what's usual for you. Swipe back through any earlier period.
+              Add what it costs, and see it all in dollars too.
             </Feature>
             <Feature icon="tap" title="Log in a tap">
               One big button, with a numpad for amounts. Forgot your phone? Log it for earlier, or spread it over a few hours.

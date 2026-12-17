@@ -44,6 +44,17 @@ export interface Tracker {
   groupId?: string;
   /** How much is on hand, if it's being kept track of. Left out if not. */
   inventory?: Inventory;
+  /** What it costs, if that's being shown next to its amounts. Left out if not. */
+  cost?: Cost;
+}
+
+/**
+ * What a tracker's amounts cost, in dollars: `price` for every `per` logged (12 for 20, say, for a
+ * pack of 20 at $12). It applies to every entry, including ones logged before it was set.
+ */
+export interface Cost {
+  price: number;
+  per: number;
 }
 
 /** How much was on hand at `at` (as entered in the tracker's settings). Each entry after then takes from it. */
@@ -113,6 +124,7 @@ export function normalizeTracker<T extends Tracker>(tracker: T): T {
   if (goals.length) result.goals = goals.map(withoutSince);
   if (history.length) result.history = history;
   if (!result.inventory) delete result.inventory;
+  if (!result.cost) delete result.cost;
   return result;
 }
 
