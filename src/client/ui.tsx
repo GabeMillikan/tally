@@ -5,7 +5,7 @@ import type { ComponentChildren } from "preact";
 import { useEffect, useRef } from "preact/hooks";
 import { isSpan, type Rolling, type Tracker, type UsageEvent } from "./model";
 import type { Crossings, GoalStatus, LimitStatus, Milestone } from "./stats";
-import { daysBetween, formatAmount, startOf } from "./stats";
+import { costOf, daysBetween, formatAmount, startOf } from "./stats";
 
 // ---------- Routing ----------
 // The app's screens are in the hash (#/t/<id>), so the static asset server needs no route config.
@@ -377,6 +377,12 @@ export function TopBar(props: { title: string; back?: () => void; brand?: boolea
 /** "Past 24 hours", "Past day", "Past 7 days". */
 export function windowLabel(rolling: Rolling): string {
   return rolling.window === 1 ? `Past ${rolling.unit}` : `Past ${formatAmount(rolling.window)} ${rolling.unit}s`;
+}
+
+/** What `amount` costs, to sit beside it: "$2.50". Nothing for a tracker without a cost. */
+export function Money({ tracker, amount }: { tracker: Pick<Tracker, "cost">; amount: number }) {
+  const cost = costOf(tracker, amount);
+  return cost === null ? null : <span class="money">{cost}</span>;
 }
 
 /** Share of a limit used past which its meter turns amber. */

@@ -5,6 +5,7 @@ import {
   amountWithin,
   bucketize,
   bucketizeEvery,
+  costOf,
   crossings,
   DAY_START_HOURS,
   DEFAULT_DAY_START_HOUR,
@@ -14,6 +15,7 @@ import {
   periodStart,
   firstMoment,
   formatAmount,
+  formatMoney,
   fromDateTimeInput,
   goalMilestones,
   goalStatus,
@@ -31,6 +33,7 @@ import {
   startOf,
   sumSince,
   totalSoFar,
+  unitCost,
   toDateInput,
   toDateTimeInput,
   usualByTimeOfDay,
@@ -322,6 +325,33 @@ describe("inventoryLeft", () => {
   it("takes only the part of an entry spread over a period that came after it", () => {
     const events = [span(at(2026, 12, 2, 8), at(2026, 12, 2, 12), 4)];
     expect(inventoryLeft(events, { count: 10, at: at(2026, 12, 2, 10) }, at(2026, 12, 2, 18))).toBe(8);
+  });
+});
+
+describe("cost", () => {
+  it("is the price divided by how many it's for", () => {
+    expect(unitCost({ cost: { price: 12, per: 20 } })).toBeCloseTo(0.6);
+    expect(unitCost({ cost: { price: 0.5, per: 1 } })).toBe(0.5);
+    expect(unitCost({})).toBeNull();
+    expect(unitCost({ cost: { price: 0, per: 1 } })).toBeNull();
+    expect(unitCost({ cost: { price: 12, per: 0 } })).toBeNull();
+  });
+
+  it("shows what an amount comes to, to the cent", () => {
+    const pack = { cost: { price: 12, per: 20 } };
+    expect(costOf(pack, 5)).toBe("$3.00");
+    expect(costOf(pack, 0)).toBe("$0.00");
+    expect(costOf(pack, 0.5)).toBe("$0.30");
+    expect(costOf({}, 5)).toBeNull();
+  });
+
+  it("drops the cents from $1,000, and never shows a cost as nothing", () => {
+    expect(formatMoney(999.99)).toBe(`$${(999.99).toLocaleString(undefined, { minimumFractionDigits: 2 })}`);
+    expect(formatMoney(999.999)).toBe(`$${(1000).toLocaleString()}`);
+    expect(formatMoney(2190)).toBe(`$${(2190).toLocaleString()}`);
+    expect(formatMoney(0.004)).toBe("<$0.01");
+    expect(formatMoney(0.005)).toBe("$0.01");
+    expect(formatMoney(0)).toBe("$0.00");
   });
 });
 

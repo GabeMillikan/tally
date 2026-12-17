@@ -1,8 +1,9 @@
 // SVG column chart: totals as bars, an optional rolling-average line, and optional limit and goal
 // lines (only over the columns where each applied). Tap or arrow-key a column to read its values.
+// With what 1 costs, a second axis on the right reads the same gridlines in dollars.
 
 import { useEffect, useLayoutEffect, useRef, useState } from "preact/hooks";
-import { formatAmount } from "./stats";
+import { formatAmount, formatMoney } from "./stats";
 
 export interface ChartPoint {
   /** Short axis label. Empty for none. */
@@ -29,6 +30,8 @@ interface Props {
   flagOver?: boolean;
   /** The limit line's name in the legend and readout. */
   limitLabel?: string;
+  /** What 1 costs, in dollars: adds a dollar axis on the right, and the selected column's total in dollars. */
+  rate?: number | null;
 }
 
 /** How far a swipe goes, in px, before it pages: far enough not to be a tap, and mostly sideways. */
@@ -36,13 +39,15 @@ const SWIPE = 40;
 
 const HEIGHT = 200;
 const PAD = { top: 12, right: 6, bottom: 22, left: 34 };
+/** The right padding with a dollar axis: room for labels like "$12.50". */
+const MONEY_AXIS = 46;
 /**
  * The lowest the axis's top goes: small amounts fill the chart, but ticks stay 0.001 apart or more,
  * the precision amounts are shown at. (With nothing to show, the axis is 0 to 1.)
  */
 const MIN_TOP = 0.003;
 
-export function Chart({ points, totalLabel, avgLabel, labelEvery, onPage, entered, flagOver, limitLabel = "Limit" }: Props) {
+export function Chart({ points, totalLabel, avgLabel, labelEvery, onPage, entered, flagOver, limitLabel = "Limit", rate }: Props) {
   const ref = useRef<HTMLDivElement>(null);
   const [width, setWidth] = useState(320);
   const [selected, setSelected] = useState(points.length - 1);
@@ -63,8 +68,10 @@ export function Chart({ points, totalLabel, avgLabel, labelEvery, onPage, entere
   const peak = Math.max(0, ...points.map((p) => Math.max(p.total, p.avg ?? 0, p.limit ?? 0, p.goal ?? 0)));
   const ticks = niceTicks(peak === 0 ? 1 : Math.max(MIN_TOP, peak));
   const top = ticks[ticks.length - 1];
+  const moneyTicks = rate ? formatMoneyTicks(ticks.map((t) => t * rate)) : null;
+  const right = moneyTicks ? MONEY_AXIS : PAD.right;
 
-  const plotW = Math.max(1, width - PAD.left - PAD.right);
+  const plotW = Math.max(1, width - PAD.left - right);
   const plotH = HEIGHT - PAD.top - PAD.bottom;
   const slot = plotW / points.length;
   // A 2px gap between columns, until they're too narrow for one (e.g. 168 hours on a phone).
@@ -87,6 +94,7 @@ export function Chart({ points, totalLabel, avgLabel, labelEvery, onPage, entere
         <span class="when">{point?.title}</span>
         <span>
           {totalLabel} <b>{formatAmount(point?.total ?? 0)}</b>
+          {rate ? <span class="money">{formatMoney((point?.total ?? 0) * rate)}</span> : null}
         </span>
         {point?.avg !== null && point?.avg !== undefined && (
           <span>
@@ -130,12 +138,17 @@ export function Chart({ points, totalLabel, avgLabel, labelEvery, onPage, entere
         onPointerCancel={() => (swipe.current = null)}
       >
         <svg width={width} height={HEIGHT} aria-hidden="true">
-          {ticks.map((t) => (
+          {ticks.map((t, i) => (
             <g key={t}>
-              <line x1={PAD.left} x2={width - PAD.right} y1={y(t)} y2={y(t)} stroke={t === 0 ? "var(--axis)" : "var(--grid)"} stroke-width="1" />
+              <line x1={PAD.left} x2={width - right} y1={y(t)} y2={y(t)} stroke={t === 0 ? "var(--axis)" : "var(--grid)"} stroke-width="1" />
               <text x={PAD.left - 6} y={y(t)} dy="0.32em" text-anchor="end">
                 {formatTick(t)}
               </text>
+              {moneyTicks && (
+                <text x={width - right + 6} y={y(t)} dy="0.32em" text-anchor="start">
+                  {moneyTicks[i]}
+                </text>
+              )}
             </g>
           ))}
           <rect x={PAD.left + slot * selected} y={PAD.top} width={slot} height={plotH} rx="4" fill="var(--surface-2)" />
@@ -232,6 +245,18 @@ function niceTicks(max: number): number[] {
   const ticks: number[] = [];
   for (let t = 0; t < max + step * 0.999; t += step) ticks.push(Math.round(t * 1e6) / 1e6);
   return ticks;
+}
+
+/**
+ * Dollar labels for an axis's ticks, all to the same precision: cents only when a tick needs them
+ * and they'd fit (under $100), and thousands as "$1.5K".
+ */
+function formatMoneyTicks(values: number[]): string[] {
+  const top = values[values.length - 1];
+  if (top >= 1000) return values.map((v) => `$${v.toLocaleString(undefined, { notation: "compact", maximumFractionDigits: 1 })}`);
+  const cents = top < 100 && values.some((v) => Math.abs(v - Math.round(v)) >= 0.005);
+  const digits = cents ? 2 : 0;
+  return values.map((v) => `$${v.toLocaleString(undefined, { minimumFractionDigits: digits, maximumFractionDigits: digits })}`);
 }
 
 function formatTick(value: number): string {

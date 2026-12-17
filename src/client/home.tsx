@@ -2,7 +2,7 @@ import { useRef, useState } from "preact/hooks";
 import type { Group, Tracker } from "./model";
 import { createGroup, createTracker, eventsFor, homeItems, pendingChanges, reorder, syncNow, syncState, trackersIn, type WithId } from "./store";
 import { dayStart, formatAmount, goalStatus, lastLogged, limitStatus, nextGoalDue, roomFor, totalSoFar } from "./stats";
-import { GoalMeter, Icon, LimitMeter, TopBar, formatWait, navigate, now, timeAgo, useWakeAt, windowLabel } from "./ui";
+import { GoalMeter, Icon, LimitMeter, Money, TopBar, formatWait, navigate, now, timeAgo, useWakeAt, windowLabel } from "./ui";
 
 export function Home() {
   const list = homeItems.value;
@@ -88,6 +88,7 @@ export function TrackerCard({ tracker }: { tracker: WithId<Tracker> }) {
     <button class="tracker-card" onClick={() => navigate(`/t/${tracker.id}`)}>
       <div class="top">
         <span class="name">{tracker.name}</span>
+        <Money tracker={tracker} amount={today} />
         <span class="today" aria-label={`${formatAmount(today)} today`}>
           {formatAmount(today)}
         </span>

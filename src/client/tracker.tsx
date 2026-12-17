@@ -8,12 +8,14 @@ import {
   addUnits,
   bucketize,
   bucketizeEvery,
+  costOf,
   crossings,
   dayStart,
   dayStartHour,
   daysBetween,
   firstMoment,
   formatAmount,
+  formatMoney,
   historyDay,
   goalMilestones,
   goalStatus,
@@ -34,6 +36,7 @@ import {
   fromDateInput,
   fromDateTimeInput,
   totalSoFar,
+  unitCost,
   usualByTimeOfDay,
   windowMs,
   type Bucket,
@@ -49,6 +52,7 @@ import {
   announceEntry,
   entryHaptic,
   HapticTap,
+  Money,
   haptic,
   formatDate,
   formatEntryTime,
@@ -94,7 +98,7 @@ export function TrackerScreen({ id, tab }: { id: string; tab: Tab }) {
       </div>
       {tab === "log" && <LogTab tracker={tracker} events={events} />}
       {tab === "trends" && <TrendsTab tracker={tracker} events={events} />}
-      {tab === "history" && <HistoryTab events={events} />}
+      {tab === "history" && <HistoryTab tracker={tracker} events={events} />}
     </div>
   );
 }
@@ -127,6 +131,7 @@ function LogTab({ tracker, events }: { tracker: WithId<Tracker>; events: UsageEv
   useWakeAt(soonest([...limitTimers, ...goalTimers]));
   const last = lastLogged(events, nowMs);
   const left = tracker.inventory ? inventoryLeft(events, tracker.inventory, nowMs) : null;
+  const todayCost = costOf(tracker, today);
 
   function press(key: string) {
     haptic("tap");
@@ -157,7 +162,8 @@ function LogTab({ tracker, events }: { tracker: WithId<Tracker>; events: UsageEv
     const change = crossings(tracker, current, current, { type: "event", trackerId: tracker.id, ts, amount: logged }, ts);
     entryHaptic(change);
     const id = await logEvent(tracker.id, logged, ts);
-    announceEntry(`Logged ${formatAmount(logged)}`, change, () => void deleteEvent(id));
+    const cost = costOf(tracker, logged);
+    announceEntry(`Logged ${formatAmount(logged)}${cost ? ` · ${cost}` : ""}`, change, () => void deleteEvent(id));
   }
 
   return (
@@ -165,11 +171,12 @@ function LogTab({ tracker, events }: { tracker: WithId<Tracker>; events: UsageEv
       <div class="log-status">
         <div class="headline">
           <div class="today-total">
-            <span class="big" aria-label={`${formatAmount(today)} today${todayNote ? `, ${todayNote.toLowerCase()}` : ""}`}>
+            <span class="big" aria-label={`${formatAmount(today)} today${todayCost ? `, ${todayCost}` : ""}${todayNote ? `, ${todayNote.toLowerCase()}` : ""}`}>
               {formatAmount(today)}
               <span class="today-label">
                 {" "}
                 today
+                {todayCost && ` · ${todayCost}`}
               </span>
             </span>
             {todayNote && (
@@ -198,7 +205,10 @@ function LogTab({ tracker, events }: { tracker: WithId<Tracker>; events: UsageEv
       </div>
 
       <div class="amount">
-        <span class="muted small">Amount</span>
+        <span class="muted small amount-label">
+          Amount
+          {valid && <Money tracker={tracker} amount={amount} />}
+        </span>
         <output class={`value ${fresh ? "fresh" : ""}`} aria-live="polite" aria-label={`Amount ${entry}`}>
           {entry}
         </output>
@@ -300,6 +310,9 @@ function closestGrouping(range: Range, columns: number): Grouping {
 
 /** Periods in the rolling average and the tiles' comparison, per unit. */
 const AVG_WINDOW: Record<Exclude<Unit, "hour">, number> = { day: 7, week: 4, month: 3 };
+
+/** How many of each period make a year, for what an average comes to in dollars. */
+const PER_YEAR: Record<Exclude<Unit, "hour">, number> = { day: 365, week: 365 / 7, month: 12 };
 
 /** An axis label every this many columns: the first choice that leaves at most 7 labels. */
 const LABEL_STEPS: Record<Exclude<Unit, "hour">, number[]> = { day: [1, 7, 14, 28], week: [1, 2, 4, 8], month: [1, 2, 3] };
@@ -463,6 +476,7 @@ function TrendsTab({ tracker, events }: { tracker: WithId<Tracker>; events: Usag
   const end = view.chartNow + 1;
   // Less is better, as for cutting back, unless there are only goals to reach. With both, neither is.
   const better = tracker.goals?.length ? (tracker.limits?.length ? null : "more") : "less";
+  const rate = unitCost(tracker);
 
   return (
     <main class="content tab-content">
@@ -540,12 +554,18 @@ function TrendsTab({ tracker, events }: { tracker: WithId<Tracker>; events: Usag
         <div class="tiles">
           <div class="tile">
             <span class="label">Total shown</span>
-            <span class="value">{formatAmount(page.shown)}</span>
+            <span class="value">
+              {formatAmount(page.shown)}
+              <Money tracker={tracker} amount={page.shown} />
+            </span>
             {page.previous !== null && <Delta current={page.shown} previous={page.previous} better={better} />}
           </div>
           <div class="tile">
             <span class="label">Previous {durationName(grouping, count)}</span>
-            <span class="value">{page.previous === null ? "–" : formatAmount(page.previous)}</span>
+            <span class="value">
+              {page.previous === null ? "–" : formatAmount(page.previous)}
+              {page.previous !== null && <Money tracker={tracker} amount={page.previous} />}
+            </span>
           </div>
         </div>
       )}
@@ -555,14 +575,23 @@ function TrendsTab({ tracker, events }: { tracker: WithId<Tracker>; events: Usag
             <span class="label">
               Avg per {data.config.per}, last {data.config.window} full {data.config.per}s
             </span>
-            <span class="value">{data.current === null ? "–" : formatAmount(data.current)}</span>
+            <span class="value">
+              {data.current === null ? "–" : formatAmount(data.current)}
+              {data.current !== null && <Money tracker={tracker} amount={data.current} />}
+            </span>
             {data.current !== null && data.previous !== null && <Delta current={data.current} previous={data.previous} better={better} />}
+            {rate !== null && data.current !== null && data.current > 0 && (
+              <span class="note">About {formatMoney(data.current * PER_YEAR[data.config.per] * rate)} a year at this rate</span>
+            )}
           </div>
           <div class="tile">
             <span class="label">
               Previous {data.config.window} {data.config.per}s
             </span>
-            <span class="value">{data.previous === null ? "–" : formatAmount(data.previous)}</span>
+            <span class="value">
+              {data.previous === null ? "–" : formatAmount(data.previous)}
+              {data.previous !== null && <Money tracker={tracker} amount={data.previous} />}
+            </span>
           </div>
         </div>
       )}
@@ -570,7 +599,10 @@ function TrendsTab({ tracker, events }: { tracker: WithId<Tracker>; events: Usag
         <div class="tiles">
           <div class="tile">
             <span class="label">Today so far</span>
-            <span class="value">{formatAmount(data.today)}</span>
+            <span class="value">
+              {formatAmount(data.today)}
+              <Money tracker={tracker} amount={data.today} />
+            </span>
             {data.usual !== null && <Delta current={data.today} previous={data.usual} better={better} />}
             {data.todayNote && <span class="note">{data.todayNote}</span>}
           </div>
@@ -578,15 +610,27 @@ function TrendsTab({ tracker, events }: { tracker: WithId<Tracker>; events: Usag
             <span class="label">
               Usual by {formatTime(nowMs)}, last {data.days} {data.days === 1 ? "day" : "days"}
             </span>
-            <span class="value">{data.usual === null ? "–" : formatAmount(data.usual)}</span>
+            <span class="value">
+              {data.usual === null ? "–" : formatAmount(data.usual)}
+              {data.usual !== null && <Money tracker={tracker} amount={data.usual} />}
+            </span>
           </div>
         </div>
       )}
       <div class="card">
         {data.kind === "hour" ? (
-          <Chart key={chartKey} points={data.points} totalLabel="Total" avgLabel="Usual" labelEvery={1} onPage={go} entered={moved} />
+          <Chart key={chartKey} points={data.points} totalLabel="Total" avgLabel="Usual" labelEvery={1} onPage={go} entered={moved} rate={rate} />
         ) : (
-          <Chart key={chartKey} points={data.points} totalLabel="Total" avgLabel={data.config.avgLabel} labelEvery={data.config.labelEvery} onPage={go} entered={moved} />
+          <Chart
+            key={chartKey}
+            points={data.points}
+            totalLabel="Total"
+            avgLabel={data.config.avgLabel}
+            labelEvery={data.config.labelEvery}
+            onPage={go}
+            entered={moved}
+            rate={rate}
+          />
         )}
       </div>
       {limitCharts.map(({ rolling, points, closest, over }) => (
@@ -804,8 +848,9 @@ function afterMidnight(event: UsageEvent): string | null {
   return formatDate(new Date(first), { weekday: "short" });
 }
 
-function HistoryTab({ events }: { events: WithId<UsageEvent>[] }) {
+function HistoryTab({ tracker, events }: { tracker: WithId<Tracker>; events: WithId<UsageEvent>[] }) {
   const [shownDays, setShownDays] = useState(DAYS_PER_PAGE);
+  const rate = unitCost(tracker);
   const startHour = dayStartHour.value;
   const days = useMemo(() => {
     const groups: { start: Date; total: number; entries: WithId<UsageEvent>[] }[] = [];
@@ -833,7 +878,10 @@ function HistoryTab({ events }: { events: WithId<UsageEvent>[] }) {
         <section key={day.start.getTime()} class="day-group">
           <div class="day-head">
             <span>{formatDate(day.start, { weekday: "short", month: "short", day: "numeric", year: day.start.getFullYear() === new Date().getFullYear() ? undefined : "numeric" })}</span>
-            <span>Total {formatAmount(day.total)}</span>
+            <span>
+              Total {formatAmount(day.total)}
+              {rate !== null && ` · ${formatMoney(day.total * rate)}`}
+            </span>
           </div>
           <div class="entries">
             {day.entries.map((e) => {
@@ -844,12 +892,13 @@ function HistoryTab({ events }: { events: WithId<UsageEvent>[] }) {
                   key={e.id}
                   class="entry"
                   onClick={() => navigate(`/t/${e.trackerId}/entry/${e.id}`)}
-                  aria-label={`Edit ${formatAmount(e.amount)}${isSpan(e) ? "," : " at"} ${nextDay ? `${nextDay} ` : ""}${time}`}
+                  aria-label={`Edit ${formatAmount(e.amount)}${rate !== null ? ` (${formatMoney(e.amount * rate)})` : ""}${isSpan(e) ? "," : " at"} ${nextDay ? `${nextDay} ` : ""}${time}`}
                 >
                   <span class="time">
                     {nextDay && <span class="next-day">{nextDay} </span>}
                     {time}
                   </span>
+                  <Money tracker={tracker} amount={e.amount} />
                   <span class="amt">{formatAmount(e.amount)}</span>
                   <Icon name="edit" />
                 </button>

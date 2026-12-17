@@ -533,6 +533,25 @@ export function nextGoalDue(events: UsageEvent[], goals: Goal[], now: number): M
   return next;
 }
 
+/** What 1 costs, in dollars. Null for a tracker without a cost (or with one that isn't more than 0). */
+export function unitCost(tracker: Pick<Tracker, "cost">): number | null {
+  const cost = tracker.cost;
+  return cost && cost.price > 0 && cost.per > 0 ? cost.price / cost.per : null;
+}
+
+/** Dollars to the cent ("$4.50"), or from $1,000, to the dollar ("$2,190"). Under half a cent is "<$0.01", not "$0.00". */
+export function formatMoney(value: number): string {
+  if (value > 0 && value < 0.005) return "<$0.01";
+  const digits = Math.round(value * 100) / 100 >= 1000 ? 0 : 2;
+  return `$${(value || 0).toLocaleString(undefined, { minimumFractionDigits: digits, maximumFractionDigits: digits })}`;
+}
+
+/** What `amount` costs, to show next to it ("$2.50"). Null for a tracker without a cost. */
+export function costOf(tracker: Pick<Tracker, "cost">, amount: number): string | null {
+  const each = unitCost(tracker);
+  return each === null ? null : formatMoney(roundAmount(amount * each));
+}
+
 /** Avoids float noise like 0.1 + 0.2 = 0.30000000000000004 in sums of user-entered decimals. */
 export function roundAmount(value: number): number {
   return Math.round(value * 1e6) / 1e6;

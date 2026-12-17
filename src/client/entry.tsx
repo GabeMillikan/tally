@@ -2,7 +2,7 @@ import type { ComponentChildren } from "preact";
 import { useRef, useState } from "preact/hooks";
 import { isSpan, type Tracker, type UsageEvent } from "./model";
 import { deleteEvent, eventsFor, logEvent, restoreEvent, trackers, updateEvent, type WithId } from "./store";
-import { crossings, formatAmount, fromDateTimeInput, parseNumber, roundAmount, toDateTimeInput, type Crossings } from "./stats";
+import { costOf, crossings, formatAmount, fromDateTimeInput, parseNumber, roundAmount, toDateTimeInput, type Crossings } from "./stats";
 import { Icon, TopBar, announceEntry, entryHaptic, formatDuration, formatEntryTime, formatTime, formatWhen, goBack, now, showToast, useLastSeen } from "./ui";
 
 type Mode = "time" | "period";
@@ -53,7 +53,8 @@ export function NewEntry({ trackerId, amount }: { trackerId: string; amount?: st
     // Logged ahead of time, a later day says which.
     const time = values.ts > nowMs ? formatWhen(values.ts, nowMs) : formatTime(values.ts);
     const when = values.start === undefined ? `at ${time}` : `over ${formatDuration(values.ts - values.start)}`;
-    announceEntry(`Logged ${formatAmount(values.amount)} ${when}`, change, () => void deleteEvent(id));
+    const cost = costOf(tracker!, values.amount);
+    announceEntry(`Logged ${formatAmount(values.amount)} ${when}${cost ? ` · ${cost}` : ""}`, change, () => void deleteEvent(id));
     back();
   }
 
@@ -147,6 +148,7 @@ function EntryForm(props: {
   const typed = (text: string, original: Moment): Moment => (text === original.text ? original : { text, ms: fromDateTimeInput(text)?.getTime() ?? NaN });
   const amount = amountText === initialAmount ? initial.amount : roundAmount(parseNumber(amountText));
   const amountOk = Number.isFinite(amount) && amount > 0;
+  const cost = amountOk ? costOf(tracker, amount) : null;
   const period = mode === "period";
   const length = end.ms - start.ms; // NaN if either is blank.
 
@@ -189,6 +191,7 @@ function EntryForm(props: {
           onFocus={(e) => e.currentTarget.select()}
           onInput={(e) => setAmountText(e.currentTarget.value)}
         />
+        {cost && <span>Costs {cost}</span>}
       </label>
 
       <div class="segmented" role="group" aria-label="When">

@@ -291,6 +291,51 @@ p {
   font-size: 14px;
 }
 
+/* What an amount costs, beside it: quieter than the amount, which is what's being counted. */
+.money {
+  color: var(--text-2);
+  font-weight: 500;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+.tracker-card .money {
+  font-size: 15px;
+}
+
+.tile .value .money {
+  margin-left: 8px;
+  font-size: 15px;
+}
+
+.readout .money {
+  margin-left: 6px;
+}
+
+.entry .money {
+  font-size: 14px;
+}
+
+.amount-label {
+  display: flex;
+  flex: none;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.amount-label .money {
+  font-size: 16px;
+}
+
+.cost-fields {
+  align-items: flex-end;
+}
+
+.cost-fields .field {
+  flex: 1;
+  min-width: 0;
+}
+
 .error {
   color: var(--critical-text);
   font-size: 14px;

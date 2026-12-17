@@ -1,7 +1,7 @@
 import { useState } from "preact/hooks";
-import { withChange, type Inventory, type Rolling, type Version, type WindowUnit } from "./model";
+import { withChange, type Cost, type Inventory, type Rolling, type Version, type WindowUnit } from "./model";
 import { deleteTracker, eventsFor, groups, moveTracker, trackers, updateTracker } from "./store";
-import { dayStart, formatAmount, fromDateTimeInput, inventoryLeft, parseNumber, toDateTimeInput, windowMs } from "./stats";
+import { dayStart, formatAmount, formatMoney, fromDateTimeInput, inventoryLeft, parseNumber, toDateTimeInput, windowMs } from "./stats";
 import { Icon, TopBar, goBack, goBackTwice, showToast, useLastSeen, windowLabel } from "./ui";
 
 type Kind = "limit" | "goal";
@@ -82,6 +82,7 @@ export function TrackerSettings({ id }: { id: string }) {
   // What's on hand now, as shown when the screen opened: saving it unchanged keeps the count as it was entered.
   const [shownLeft] = useState(() => (tracker?.inventory ? String(inventoryLeft(eventsFor(id), tracker.inventory, Date.now())) : null));
   const [inventoryText, setInventoryText] = useState<string | null>(shownLeft);
+  const [costForm, setCostForm] = useState<CostForm | null>(() => (tracker?.cost ? { price: String(tracker.cost.price), per: String(tracker.cost.per) } : null));
   const [error, setError] = useState<string | null>(null);
   const [confirmDelete, setConfirmDelete] = useState(false);
 
@@ -110,7 +111,9 @@ export function TrackerSettings({ id }: { id: string }) {
       if (!Number.isFinite(count)) return setError("Enter how much you have on hand now.");
       inventory = tracker!.inventory && inventoryText === shownLeft ? tracker!.inventory : { count, at: Date.now() };
     }
-    await updateTracker(id, { name: name.trim(), limits, goals, history: withChange(tracker!, versions, limits, goals, Date.now()), inventory });
+    const cost = costForm === null ? undefined : fromCostForm(costForm);
+    if (typeof cost === "string") return setError(cost);
+    await updateTracker(id, { name: name.trim(), limits, goals, history: withChange(tracker!, versions, limits, goals, Date.now()), inventory, cost });
     await moveTracker(id, groupId || undefined);
     showToast("Saved");
     goBack(`/t/${id}`);
@@ -151,6 +154,7 @@ export function TrackerSettings({ id }: { id: string }) {
         <RollingList kind="limit" forms={limitForms} onChange={setLimitForms} />
         <RollingList kind="goal" forms={goalForms} onChange={setGoalForms} />
         <InventoryEditor text={inventoryText} onChange={setInventoryText} />
+        <CostEditor form={costForm} onChange={setCostForm} />
         <HistoryEditor history={history} onChange={setHistory} current={{ limits: limitForms, goals: goalForms }} />
 
         {error && <p class="error">{error}</p>}
@@ -265,6 +269,72 @@ function InventoryEditor({ text, onChange }: { text: string | null; onChange: (t
         <input class="input" inputMode="decimal" value={text} onInput={(e) => onChange(e.currentTarget.value)} />
       </label>
       <p class="hint">Each entry you log from now on takes from this. Compare it with what you really have to spot one you forgot to log, and correct it here any time.</p>
+    </section>
+  );
+}
+
+/** Form state for what a tracker costs: a price, and how many it's for. */
+interface CostForm {
+  price: string;
+  per: string;
+}
+
+/** The cost, or an error message. */
+function fromCostForm(form: CostForm): Cost | string {
+  const price = parseNumber(form.price.replace("$", ""));
+  const per = parseNumber(form.per);
+  if (!Number.isFinite(price) || price <= 0) return "Enter a price of more than 0.";
+  if (!Number.isFinite(per) || per <= 0) return "Enter how many the price is for, more than 0.";
+  return { price, per };
+}
+
+/**
+ * What the tracker costs, if that's shown (null if not): a price and how many it buys, so a pack's
+ * price doesn't have to be divided by hand. Every amount then shows what it comes to in dollars.
+ */
+function CostEditor({ form, onChange }: { form: CostForm | null; onChange: (form: CostForm | null) => void }) {
+  if (form === null) {
+    return (
+      <button type="button" class="btn block" onClick={() => onChange({ price: "", per: "1" })}>
+        <Icon name="plus" /> Add what it costs
+      </button>
+    );
+  }
+  const cost = fromCostForm(form);
+  return (
+    <section class="card limit-editor">
+      <div class="toggle-row">
+        <strong>Cost</strong>
+        <button type="button" class="icon-btn" onClick={() => onChange(null)} aria-label="Stop showing what it costs">
+          <Icon name="trash" />
+        </button>
+      </div>
+      <div class="row cost-fields">
+        <label class="field">
+          Price ($)
+          <input class="input" inputMode="decimal" placeholder="e.g. 12.00" value={form.price} onInput={(e) => onChange({ ...form, price: e.currentTarget.value })} />
+        </label>
+        <label class="field">
+          For how many
+          <input
+            class="input"
+            inputMode="decimal"
+            value={form.per}
+            onFocus={(e) => e.currentTarget.select()}
+            onInput={(e) => onChange({ ...form, per: e.currentTarget.value })}
+          />
+        </label>
+      </div>
+      <p class="hint">
+        {typeof cost === "object" ? (
+          <>
+            <strong>{formatMoney(cost.price / cost.per)}</strong> each. Amounts show what they come to in dollars as you log, and in Trends and History,
+            including what's already logged.
+          </>
+        ) : (
+          <>What you pay, and how many that gets you: 12 for 20, say, for a pack of 20 at $12. Leave it at 1 for the price of one.</>
+        )}
+      </p>
     </section>
   );
 }
