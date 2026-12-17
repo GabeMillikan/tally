@@ -14,6 +14,8 @@ export interface ChartPoint {
   avg: number | null;
   limit: number | null;
   goal: number | null;
+  /** Shown after the total in the readout, e.g. the count behind a dollar total. */
+  note?: string;
 }
 
 interface Props {
@@ -32,6 +34,10 @@ interface Props {
   limitLabel?: string;
   /** What 1 costs, in dollars: adds a dollar axis on the right, and the selected column's total in dollars. */
   rate?: number | null;
+  /** The totals are dollars: the axis and readout show them as money. */
+  money?: boolean;
+  /** Draw the totals as a filled line instead of columns, for a running total. */
+  area?: boolean;
 }
 
 /** How far a swipe goes, in px, before it pages: far enough not to be a tap, and mostly sideways. */
@@ -47,7 +53,7 @@ const MONEY_AXIS = 46;
  */
 const MIN_TOP = 0.003;
 
-export function Chart({ points, totalLabel, avgLabel, labelEvery, onPage, entered, flagOver, limitLabel = "Limit", rate }: Props) {
+export function Chart({ points, totalLabel, avgLabel, labelEvery, onPage, entered, flagOver, limitLabel = "Limit", rate, money, area }: Props) {
   const ref = useRef<HTMLDivElement>(null);
   const [width, setWidth] = useState(320);
   const [selected, setSelected] = useState(points.length - 1);
@@ -66,23 +72,28 @@ export function Chart({ points, totalLabel, avgLabel, labelEvery, onPage, entere
   const hasLimit = points.some((p) => p.limit !== null);
   const hasGoal = points.some((p) => p.goal !== null);
   const peak = Math.max(0, ...points.map((p) => Math.max(p.total, p.avg ?? 0, p.limit ?? 0, p.goal ?? 0)));
-  const ticks = niceTicks(peak === 0 ? 1 : Math.max(MIN_TOP, peak));
+  // Dollar ticks stay a cent apart or more.
+  const ticks = niceTicks(peak === 0 ? 1 : Math.max(money ? 0.03 : MIN_TOP, peak));
   const top = ticks[ticks.length - 1];
   const moneyTicks = rate ? formatMoneyTicks(ticks.map((t) => t * rate)) : null;
   const right = moneyTicks ? MONEY_AXIS : PAD.right;
+  const tickLabels = money ? formatMoneyTicks(ticks) : ticks.map(formatTick);
+  const left = money ? MONEY_AXIS : PAD.left;
+  const format = money ? formatMoney : formatAmount;
 
-  const plotW = Math.max(1, width - PAD.left - right);
+  const plotW = Math.max(1, width - left - right);
   const plotH = HEIGHT - PAD.top - PAD.bottom;
   const slot = plotW / points.length;
   // A 2px gap between columns, until they're too narrow for one (e.g. 168 hours on a phone).
   const barW = slot >= 4 ? Math.min(24, slot - 2) : Math.max(1, slot * 0.75);
-  const x = (i: number) => PAD.left + slot * i + slot / 2;
+  const x = (i: number) => left + slot * i + slot / 2;
   const y = (v: number) => PAD.top + plotH - (v / top) * plotH;
   const baseline = y(0);
 
   const avgPath = linePath(points.map((p, i) => (p.avg === null ? null : [x(i), y(p.avg)])));
-  const limitPath = stepPath(points.map((p) => p.limit), (i) => PAD.left + slot * i, y);
-  const goalPath = stepPath(points.map((p) => p.goal), (i) => PAD.left + slot * i, y);
+  const limitPath = stepPath(points.map((p) => p.limit), (i) => left + slot * i, y);
+  const goalPath = stepPath(points.map((p) => p.goal), (i) => left + slot * i, y);
+  const areaLine = area ? linePath(points.map((p, i) => [x(i), y(p.total)])) : "";
   const lastAvg = [...points.keys()].reverse().find((i) => points[i].avg !== null);
 
   const point = points[Math.min(selected, points.length - 1)];
@@ -93,8 +104,9 @@ export function Chart({ points, totalLabel, avgLabel, labelEvery, onPage, entere
       <div class="readout" aria-live="polite">
         <span class="when">{point?.title}</span>
         <span>
-          {totalLabel} <b>{formatAmount(point?.total ?? 0)}</b>
+          {totalLabel} <b>{format(point?.total ?? 0)}</b>
           {rate ? <span class="money">{formatMoney((point?.total ?? 0) * rate)}</span> : null}
+          {point?.note && <span class="money">{point.note}</span>}
         </span>
         {point?.avg !== null && point?.avg !== undefined && (
           <span>
@@ -140,9 +152,9 @@ export function Chart({ points, totalLabel, avgLabel, labelEvery, onPage, entere
         <svg width={width} height={HEIGHT} aria-hidden="true">
           {ticks.map((t, i) => (
             <g key={t}>
-              <line x1={PAD.left} x2={width - right} y1={y(t)} y2={y(t)} stroke={t === 0 ? "var(--axis)" : "var(--grid)"} stroke-width="1" />
-              <text x={PAD.left - 6} y={y(t)} dy="0.32em" text-anchor="end">
-                {formatTick(t)}
+              <line x1={left} x2={width - right} y1={y(t)} y2={y(t)} stroke={t === 0 ? "var(--axis)" : "var(--grid)"} stroke-width="1" />
+              <text x={left - 6} y={y(t)} dy="0.32em" text-anchor="end">
+                {tickLabels[i]}
               </text>
               {moneyTicks && (
                 <text x={width - right + 6} y={y(t)} dy="0.32em" text-anchor="start">
@@ -151,9 +163,16 @@ export function Chart({ points, totalLabel, avgLabel, labelEvery, onPage, entere
               )}
             </g>
           ))}
-          <rect x={PAD.left + slot * selected} y={PAD.top} width={slot} height={plotH} rx="4" fill="var(--surface-2)" />
+          <rect x={left + slot * selected} y={PAD.top} width={slot} height={plotH} rx="4" fill="var(--surface-2)" />
+          {area && areaLine && (
+            <>
+              <path d={`${areaLine} V${baseline} H${x(0)} Z`} fill="var(--accent)" opacity="0.16" />
+              <path d={areaLine} fill="none" stroke="var(--accent)" stroke-width="2.5" stroke-linejoin="round" stroke-linecap="round" />
+              {point && <circle cx={x(Math.min(selected, points.length - 1))} cy={y(point.total)} r="4.5" fill="var(--accent)" stroke="var(--surface)" stroke-width="2" />}
+            </>
+          )}
           {points.map((p, i) =>
-            p.total > 0 ? <path
+            !area && p.total > 0 ? <path
                 key={i}
                 d={columnPath(x(i) - barW / 2, baseline, barW, baseline - y(p.total))}
                 fill={flagOver && p.limit !== null && p.total > p.limit ? "var(--critical)" : "var(--accent)"}
@@ -174,13 +193,13 @@ export function Chart({ points, totalLabel, avgLabel, labelEvery, onPage, entere
             ) : null,
           )}
           {points.map((_, i) => (
-            <rect key={i} x={PAD.left + slot * i} y={0} width={slot} height={HEIGHT} fill="transparent" onPointerDown={() => select(i)} />
+            <rect key={i} x={left + slot * i} y={0} width={slot} height={HEIGHT} fill="transparent" onPointerDown={() => select(i)} />
           ))}
         </svg>
       </div>
       <div class="legend">
         <span>
-          <i class="key key-bar" /> {totalLabel}
+          <i class={`key ${area ? "key-area" : "key-bar"}`} /> {totalLabel}
         </span>
         {hasAvg && avgLabel && (
           <span>

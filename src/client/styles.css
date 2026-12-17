@@ -1125,6 +1125,59 @@ p {
   background: var(--accent);
 }
 
+.key-area {
+  width: 16px;
+  height: 3px;
+  border-radius: 2px;
+  background: var(--accent);
+}
+
+/* Totals over longer and longer stretches, under the running-total chart. */
+.cost-totals {
+  display: flex;
+  flex-direction: column;
+  margin: 14px 0 0;
+  border-top: 1px solid var(--border);
+}
+
+.cost-totals > div {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 10px 0;
+  font-size: 15px;
+}
+
+.cost-totals > div + div {
+  border-top: 1px solid var(--border);
+}
+
+.cost-totals > div:last-child {
+  padding-bottom: 0;
+}
+
+.cost-totals dt {
+  color: var(--text-2);
+}
+
+.cost-totals dt small {
+  display: block;
+  font-size: 13px;
+}
+
+.cost-totals dd {
+  display: flex;
+  align-items: baseline;
+  gap: 10px;
+  margin: 0;
+  font-variant-numeric: tabular-nums;
+}
+
+.cost-totals strong {
+  font-size: 17px;
+}
+
 .key-line {
   width: 16px;
   height: 2px;

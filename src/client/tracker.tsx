@@ -311,6 +311,11 @@ function closestGrouping(range: Range, columns: number): Grouping {
 /** Periods in the rolling average and the tiles' comparison, per unit. */
 const AVG_WINDOW: Record<Exclude<Unit, "hour">, number> = { day: 7, week: 4, month: 3 };
 
+const DAY_MS = 86_400_000;
+
+/** The stretches, in days back from now, that Cost over time totals (as well as all time). */
+const COST_SPANS = [7, 30, 365];
+
 /** How many of each period make a year, for what an average comes to in dollars. */
 const PER_YEAR: Record<Exclude<Unit, "hour">, number> = { day: 365, week: 365 / 7, month: 12 };
 
@@ -478,6 +483,24 @@ function TrendsTab({ tracker, events }: { tracker: WithId<Tracker>; events: Usag
   const better = tracker.goals?.length ? (tracker.limits?.length ? null : "more") : "less";
   const rate = unitCost(tracker);
 
+  // What it has added up to: a running total over the columns shown, and totals over longer stretches
+  // (the ones that don't reach back before the first entry, which would just repeat "all time").
+  const cost = useMemo(() => {
+    if (rate === null) return null;
+    let running = 0;
+    const points: ChartPoint[] = data.points.map((p) => {
+      running = roundAmount(running + p.total);
+      return { label: p.label, title: p.title, total: running * rate, avg: null, limit: null, goal: null, note: `for ${formatAmount(running)}` };
+    });
+    const totals: { label: string; since?: string; amount: number }[] = COST_SPANS.filter((days) => nowMs - days * DAY_MS > dataStart).map((days) => ({
+      label: `Past ${days} days`,
+      amount: totalSoFar(events, nowMs - days * DAY_MS, nowMs),
+    }));
+    const since = formatDate(new Date(dataStart), { month: "short", day: "numeric", year: "numeric" });
+    totals.push({ label: "All time", since: `since ${since}`, amount: totalSoFar(events, dataStart, nowMs) });
+    return { points, shown: running * rate, totals };
+  }, [rate, data, events, nowMs, dataStart]);
+
   return (
     <main class="content tab-content">
       <div class="trend-controls">
@@ -633,6 +656,41 @@ function TrendsTab({ tracker, events }: { tracker: WithId<Tracker>; events: Usag
           />
         )}
       </div>
+      {cost && rate !== null && (
+        <div class="card limit-chart">
+          <div class="limit-chart-head">
+            <strong>Cost over time</strong>
+            <span class="small muted">
+              {formatMoney(cost.shown)} {latest ? `in the ${RANGE_NAMES[range].toLowerCase()}` : "in what's shown"}
+            </span>
+          </div>
+          <p class="muted small">What it adds up to, column by column.</p>
+          <Chart
+            key={`${chartKey}-cost`}
+            points={cost.points}
+            totalLabel="Running total"
+            labelEvery={data.kind === "hour" ? 1 : data.config.labelEvery}
+            onPage={go}
+            entered={moved}
+            money
+            area
+          />
+          <dl class="cost-totals">
+            {cost.totals.map((t) => (
+              <div key={t.label}>
+                <dt>
+                  {t.label}
+                  {t.since && <small>{t.since}</small>}
+                </dt>
+                <dd>
+                  <span class="money">{formatAmount(t.amount)}</span>
+                  <strong>{formatMoney(t.amount * rate)}</strong>
+                </dd>
+              </div>
+            ))}
+          </dl>
+        </div>
+      )}
       {limitCharts.map(({ rolling, points, closest, over }) => (
         <div class="card limit-chart" key={windowMs(rolling)}>
           <div class="limit-chart-head">
