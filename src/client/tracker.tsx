@@ -373,6 +373,7 @@ function TrendsTab({ tracker, events }: { tracker: WithId<Tracker>; events: Usag
     setMoved(direction);
   };
   const regroup = (g: Grouping) => {
+    if (g === grouping) return;
     setGrouping(g);
     if (ahead) setStart(shiftColumns(g, columnStart(g, nowMs), 1));
   };
@@ -879,15 +880,15 @@ function hourRange(start: Date): string {
 
 /**
  * The day a time counts toward, as History has it (days run from the day's start hour): "Today",
- * "Yesterday", the weekday, or a week or more back, the date. The hours after midnight, before the
- * day's start, are that day's night: "Tonight", "Last night", "Thursday night".
+ * "Yesterday", "Tomorrow", the weekday, or a week or more away, the date. The hours after midnight, before
+ * the day's start, are that day's night: "Tonight", "Last night", "Tomorrow night", "Thursday night".
  */
 function dayName(date: Date, nowMs: number): string {
   const day = historyDay(date.getTime());
   const days = daysBetween(day.getTime(), historyDay(nowMs).getTime());
-  const name = days >= 7 ? formatDate(day, { weekday: "short", month: "short", day: "numeric" }) : formatDate(day, { weekday: "long" });
-  if (isNight(date.getTime())) return days === 0 ? "Tonight" : days === 1 ? "Last night" : `${name} night`;
-  return days === 0 ? "Today" : days === 1 ? "Yesterday" : name;
+  const name = Math.abs(days) >= 7 ? formatDate(day, { weekday: "short", month: "short", day: "numeric" }) : formatDate(day, { weekday: "long" });
+  if (isNight(date.getTime())) return days === 0 ? "Tonight" : days === 1 ? "Last night" : days === -1 ? "Tomorrow night" : `${name} night`;
+  return days === 0 ? "Today" : days === 1 ? "Yesterday" : days === -1 ? "Tomorrow" : name;
 }
 
 /**
