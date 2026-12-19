@@ -344,24 +344,19 @@ function TrendsTab({ tracker, events }: { tracker: WithId<Tracker>; events: Usag
   /** Which way the chart last moved, so it slides in from that side. */
   const [moved, setMoved] = useState<"back" | "forward" | null>(null);
   const [editing, setEditing] = useState(false);
-  const pickRange = (r: Range) => {
-    setRange(r);
-    setGrouping(closestGrouping(r, COLUMNS[range][grouping]!));
-    setMoved(null);
-  };
   const nowMs = now.value;
   const dataStart = Math.min(tracker.createdAt, firstMoment(events));
   const startHour = dayStartHour.value;
   const count = COLUMNS[range][grouping]!;
+  const horizon = useMemo(() => {
+    const last = events.reduce((latestTs, e) => Math.max(latestTs, e.ts), -Infinity);
+    return last + Math.max(0, ...(tracker.limits ?? []).map(windowMs));
+  }, [events, tracker.limits]);
   const shown = chartView(grouping, count, start, nowMs);
-  const view = startAhead && shown.chartNow < nowMs ? chartView(grouping, count, null, nowMs) : shown;
+  const view = startAhead && (shown.chartNow < nowMs || shown.first >= horizon) ? chartView(grouping, count, null, nowMs) : shown;
   const latest = view.chartNow === nowMs;
   const ahead = view.chartNow > nowMs;
   const canGoBack = view.first > dataStart;
-  const horizon = useMemo(() => {
-    const last = events.reduce((latestTs, e) => Math.max(latestTs, e.ts), nowMs);
-    return last + Math.max(0, ...(tracker.limits ?? []).map(windowMs));
-  }, [events, nowMs, tracker.limits]);
   const canGoForward = shiftColumns(grouping, view.first, count) < horizon;
   const go = (direction: "back" | "forward") => {
     if (direction === "back" ? !canGoBack : !canGoForward) return;
@@ -370,6 +365,15 @@ function TrendsTab({ tracker, events }: { tracker: WithId<Tracker>; events: Usag
     setStart(nextView.chartNow === nowMs ? null : next);
     setStartAhead(nextView.chartNow > nowMs);
     setMoved(direction);
+  };
+  const regroup = (g: Grouping) => {
+    setGrouping(g);
+    if (ahead) setStart(shiftColumns(g, columnStart(g, nowMs), 1));
+  };
+  const pickRange = (r: Range) => {
+    setRange(r);
+    regroup(closestGrouping(r, COLUMNS[range][grouping]!));
+    setMoved(null);
   };
   const pickStart = (value: number | null) => {
     setStart(value === null || chartView(grouping, count, value, nowMs).chartNow === nowMs ? null : value);
@@ -533,7 +537,7 @@ function TrendsTab({ tracker, events }: { tracker: WithId<Tracker>; events: Usag
         </span>
         <div class="segmented" role="group" aria-labelledby="trend-grouping">
           {(Object.keys(COLUMNS[range]) as Grouping[]).map((g) => (
-            <button key={g} type="button" aria-pressed={grouping === g} aria-label={GROUPING_NAMES[g]} onClick={() => setGrouping(g)}>
+            <button key={g} type="button" aria-pressed={grouping === g} aria-label={GROUPING_NAMES[g]} onClick={() => regroup(g)}>
               {GROUPING_LABELS[g]}
             </button>
           ))}
