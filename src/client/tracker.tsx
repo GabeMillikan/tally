@@ -340,7 +340,6 @@ function TrendsTab({ tracker, events }: { tracker: WithId<Tracker>; events: Usag
    * start), or ahead, to see what the limits would come to if nothing more is logged.
    */
   const [start, setStart] = useState<number | null>(null);
-  /** Whether `start` was ahead of now when it was set, so once now passes it, it goes back to the latest rather than becoming a past page. */
   const [startAhead, setStartAhead] = useState(false);
   /** Which way the chart last moved, so it slides in from that side. */
   const [moved, setMoved] = useState<"back" | "forward" | null>(null);
@@ -357,11 +356,8 @@ function TrendsTab({ tracker, events }: { tracker: WithId<Tracker>; events: Usag
   const shown = chartView(grouping, count, start, nowMs);
   const view = startAhead && shown.chartNow < nowMs ? chartView(grouping, count, null, nowMs) : shown;
   const latest = view.chartNow === nowMs;
-  /** Columns that are all still to come: what the limits would come to if nothing more is logged. */
   const ahead = view.chartNow > nowMs;
   const canGoBack = view.first > dataStart;
-  // Ahead, as far as anything logged still counts toward a limit: the last entry (some are logged ahead of
-  // time), plus the longest limit's window. With no limits, only as far as entries logged ahead of time.
   const horizon = useMemo(() => {
     const last = events.reduce((latestTs, e) => Math.max(latestTs, e.ts), nowMs);
     return last + Math.max(0, ...(tracker.limits ?? []).map(windowMs));
@@ -476,7 +472,6 @@ function TrendsTab({ tracker, events }: { tracker: WithId<Tracker>; events: Usag
         return {
           label: p.label,
           title: p.title,
-          // Ahead of now, as if it were then with nothing more logged: what's logged so far (and ahead of time) ages out.
           total: peakRollingTotal(events, rolling, from, to, Math.max(to, nowMs)) ?? 0,
           avg: null,
           limit: applied.length ? Math.min(...applied.map((l) => l.value)) : null,
