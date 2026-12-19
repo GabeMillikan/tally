@@ -1,5 +1,5 @@
 import { Fragment } from "preact";
-import { useMemo, useState } from "preact/hooks";
+import { useEffect, useMemo, useState } from "preact/hooks";
 import { Chart, type ChartPoint } from "./chart";
 import { isSpan, settingsAt, type Rolling, type Tracker, type UsageEvent } from "./model";
 import { deleteEvent, eventsFor, logEvent, trackers, type WithId } from "./store";
@@ -352,12 +352,18 @@ function TrendsTab({ tracker, events }: { tracker: WithId<Tracker>; events: Usag
     const last = events.reduce((latestTs, e) => Math.max(latestTs, e.ts), -Infinity);
     return last + Math.max(0, ...(tracker.limits ?? []).map(windowMs));
   }, [events, tracker.limits]);
-  const shown = chartView(grouping, count, start, nowMs);
-  const view = startAhead && (shown.chartNow < nowMs || shown.first >= horizon) ? chartView(grouping, count, null, nowMs) : shown;
+  const shown = chartView(grouping, count, start, nowMs, startAhead);
+  const expired = startAhead && (shown.chartNow < nowMs || shown.first >= horizon);
+  useEffect(() => {
+    if (!expired) return;
+    setStart(null);
+    setStartAhead(false);
+  }, [expired]);
+  const view = expired ? chartView(grouping, count, null, nowMs) : shown;
   const latest = view.chartNow === nowMs;
   const ahead = view.chartNow > nowMs;
   const canGoBack = view.first > dataStart;
-  const canGoForward = shiftColumns(grouping, view.first, count) < horizon;
+  const canGoForward = view.chartNow < nowMs || shiftColumns(grouping, view.first, count) < horizon;
   const go = (direction: "back" | "forward") => {
     if (direction === "back" ? !canGoBack : !canGoForward) return;
     const next = shiftColumns(grouping, view.first, direction === "back" ? -count : count);
@@ -772,13 +778,14 @@ function columnStart(grouping: Grouping, ts: number): number {
  * The `count` columns to chart: the latest, ending with the one `nowMs` is in (with `start` null), or
  * the ones from the column `start` is in, before the current one or all after it. `first` is the first
  * column's start and `chartNow` the moment the chart runs to: `nowMs` for the latest, otherwise the last
- * column's last moment. Columns from `start` that would include the current one are the latest.
+ * column's last moment. Columns from `start` that would include the current one are the latest, unless
+ * `ahead`, for a page that was all ahead when it was picked and that now has come to.
  */
-function chartView(grouping: Grouping, count: number, start: number | null, nowMs: number): { first: number; chartNow: number } {
+function chartView(grouping: Grouping, count: number, start: number | null, nowMs: number, ahead = false): { first: number; chartNow: number } {
   const current = columnStart(grouping, nowMs);
   if (start !== null) {
     const first = columnStart(grouping, start);
-    if (shiftColumns(grouping, first, count - 1) < current || first > current) return { first, chartNow: shiftColumns(grouping, first, count) - 1 };
+    if (ahead || shiftColumns(grouping, first, count - 1) < current || first > current) return { first, chartNow: shiftColumns(grouping, first, count) - 1 };
   }
   return { first: shiftColumns(grouping, current, -(count - 1)), chartNow: nowMs };
 }
