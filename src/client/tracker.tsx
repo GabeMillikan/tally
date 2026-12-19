@@ -368,7 +368,7 @@ function TrendsTab({ tracker, events }: { tracker: WithId<Tracker>; events: Usag
     if (direction === "back" ? !canGoBack : !canGoForward) return;
     const next = shiftColumns(grouping, view.first, direction === "back" ? -count : count);
     const nextView = chartView(grouping, count, next, nowMs);
-    setStart(nextView.chartNow === nowMs ? null : next);
+    setStart(nextView.chartNow === nowMs || (ahead && nextView.chartNow < nowMs) ? null : next);
     setStartAhead(nextView.chartNow > nowMs);
     setMoved(direction);
   };
