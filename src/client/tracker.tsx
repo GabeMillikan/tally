@@ -373,11 +373,11 @@ function TrendsTab({ tracker, events }: { tracker: WithId<Tracker>; events: Usag
     setMoved(direction);
   };
   const regroup = (g: Grouping) => {
-    if (g === grouping) return;
     setGrouping(g);
     if (ahead) setStart(shiftColumns(g, columnStart(g, nowMs), 1));
   };
   const pickRange = (r: Range) => {
+    if (r === range) return;
     setRange(r);
     regroup(closestGrouping(r, COLUMNS[range][grouping]!));
     setMoved(null);
@@ -544,7 +544,7 @@ function TrendsTab({ tracker, events }: { tracker: WithId<Tracker>; events: Usag
         </span>
         <div class="segmented" role="group" aria-labelledby="trend-grouping">
           {(Object.keys(COLUMNS[range]) as Grouping[]).map((g) => (
-            <button key={g} type="button" aria-pressed={grouping === g} aria-label={GROUPING_NAMES[g]} onClick={() => regroup(g)}>
+            <button key={g} type="button" aria-pressed={grouping === g} aria-label={GROUPING_NAMES[g]} onClick={() => g !== grouping && regroup(g)}>
               {GROUPING_LABELS[g]}
             </button>
           ))}
