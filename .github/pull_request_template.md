@@ -1,3 +1,18 @@
+## Status
+
+<!-- Overwrite on every push so it shows what's happening now. Commit hashes as plain text. See CLAUDE.md. -->
+
+**State:** Draft, review round 1 running (0 of 2 nit-only rounds so far)
+**Checks:** COMMIT passes
+**Review:** round 1 on COMMIT, running
+
+<details>
+<summary>Latest checks and review</summary>
+
+<!-- Latest round only: which commit was reviewed, what it found, which commit has the fixes (or "same commit, no changes" and why). -->
+
+</details>
+
 ## What changed
 
 <!-- A sentence or two on what this does and why. -->
