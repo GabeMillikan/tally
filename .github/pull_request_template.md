@@ -1,10 +1,11 @@
 ## Status
 
-<!-- Overwrite on every push so it shows what's happening now. Commit hashes as plain text. See CLAUDE.md. -->
+<!-- Overwrite on every push, except the Declined list, so it shows what's happening now. Commit hashes as plain text. See CLAUDE.md. -->
 
 **State:** Draft
 **Checks:** not run yet
 **Review:** not started
+<!-- **Declined:** one line per finding you chose not to act on, with the reason. Add it once there is one. -->
 
 <details>
 <summary>Latest checks and review</summary>
