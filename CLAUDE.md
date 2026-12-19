@@ -7,10 +7,10 @@ Guidance for anyone, human or agent, opening a pull request here. See the README
 1. **Open a draft PR as soon as you make your first commit.** Fill in the template, including the Status section.
 2. **Run every check before each push:** `npm run check` (typecheck) and `npm test` (every test), plus any lint script the repo adds. Don't push anything that fails.
 3. **Don't add new code comments.** Only edit or remove existing ones.
-4. **Review loop.** After each push, run `/code-review high` in a subagent on the code and on the PR itself (title and description). Put each round's fixes in their own commit, push, then review again. Stop after two rounds in a row that find only nits. If you decide not to act on a finding, say why in the Status details.
-5. **Blind reviews.** Give each reviewer the diff and the PR description, with earlier review results stripped out, so it looks with fresh eyes. If it raises something already declined, repeat the earlier reason instead of changing the code.
+4. **Review loop.** After each push, run `/code-review high` in a subagent on the code and on the PR itself (title and description). Put each round's fixes in their own commit, push, then review again. Stop after two rounds in a row that find only nits. If you decide not to act on a finding, add it to the Declined list with the reason.
+5. **Blind reviews.** Give each reviewer the diff and the PR description, with earlier review results stripped out, so it looks with fresh eyes. If it raises something already on the Declined list, repeat that reason instead of changing the code.
 6. **Ready only when ready.** Mark the PR ready for review only once it's ready for a human. Whenever it stops being ready, even for a moment (a rebase, a fix), move it back to draft first.
-7. **Keep the Status section current.** The PR description has a compact `## Status` section; overwrite it on every push so it shows what's happening right now (format below).
+7. **Keep the Status section current.** The PR description has a compact `## Status` section at the top; overwrite it on every push so it shows what's happening right now (format below).
 8. **Write commit hashes as plain text**, never in code spans or code blocks, so GitHub links them.
 9. **No GitHub Action for any of this.** The agent runs the checks and reviews itself.
 
@@ -33,6 +33,8 @@ and which commit has the fixes (or "same commit, no changes" and why).
 ```
 
 Other forms of each line: `**State:** Ready for review`, `**Checks:** <commit> fails: typecheck`, `**Review:** 2 nits, left as is because ...`. Write `<commit>` as the bare hash.
+
+The Declined list is the one part of the Status section that is kept across pushes: under `**Declined:**`, one line per finding you chose not to act on, with the reason. Leave it out until there is something on it.
 
 ## Every pull request includes screenshots
 

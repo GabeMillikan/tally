@@ -2,9 +2,9 @@
 
 <!-- Overwrite on every push so it shows what's happening now. Commit hashes as plain text. See CLAUDE.md. -->
 
-**State:** Draft, review round 1 running (0 of 2 nit-only rounds so far)
-**Checks:** COMMIT passes
-**Review:** round 1 on COMMIT, running
+**State:** Draft
+**Checks:** not run yet
+**Review:** not started
 
 <details>
 <summary>Latest checks and review</summary>
