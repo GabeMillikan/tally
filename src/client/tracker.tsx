@@ -340,6 +340,8 @@ function TrendsTab({ tracker, events }: { tracker: WithId<Tracker>; events: Usag
    * start), or ahead, to see what the limits would come to if nothing more is logged.
    */
   const [start, setStart] = useState<number | null>(null);
+  /** Whether `start` was ahead of now when it was set, so once now passes it, it goes back to the latest rather than becoming a past page. */
+  const [startAhead, setStartAhead] = useState(false);
   /** Which way the chart last moved, so it slides in from that side. */
   const [moved, setMoved] = useState<"back" | "forward" | null>(null);
   const [editing, setEditing] = useState(false);
@@ -352,7 +354,8 @@ function TrendsTab({ tracker, events }: { tracker: WithId<Tracker>; events: Usag
   const dataStart = Math.min(tracker.createdAt, firstMoment(events));
   const startHour = dayStartHour.value;
   const count = COLUMNS[range][grouping]!;
-  const view = chartView(grouping, count, start, nowMs);
+  const shown = chartView(grouping, count, start, nowMs);
+  const view = startAhead && shown.chartNow < nowMs ? chartView(grouping, count, null, nowMs) : shown;
   const latest = view.chartNow === nowMs;
   /** Columns that are all still to come: what the limits would come to if nothing more is logged. */
   const ahead = view.chartNow > nowMs;
@@ -367,11 +370,14 @@ function TrendsTab({ tracker, events }: { tracker: WithId<Tracker>; events: Usag
   const go = (direction: "back" | "forward") => {
     if (direction === "back" ? !canGoBack : !canGoForward) return;
     const next = shiftColumns(grouping, view.first, direction === "back" ? -count : count);
-    setStart(chartView(grouping, count, next, nowMs).chartNow === nowMs ? null : next);
+    const nextView = chartView(grouping, count, next, nowMs);
+    setStart(nextView.chartNow === nowMs ? null : next);
+    setStartAhead(nextView.chartNow > nowMs);
     setMoved(direction);
   };
   const pickStart = (value: number | null) => {
     setStart(value === null || chartView(grouping, count, value, nowMs).chartNow === nowMs ? null : value);
+    setStartAhead(false);
     setMoved(null);
   };
 
