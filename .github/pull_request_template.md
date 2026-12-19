@@ -1,6 +1,6 @@
 ## Status
 
-<!-- Overwrite on every push, except the Declined list, so it shows what's happening now. Commit hashes as plain text. See CLAUDE.md. -->
+<!-- Overwrite on every push and whenever its state changes, except the Declined list, so it shows what's happening now. Commit hashes as plain text. See CLAUDE.md. -->
 
 **State:** Draft
 **Checks:** not run yet
