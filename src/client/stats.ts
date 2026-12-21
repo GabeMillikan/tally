@@ -404,38 +404,31 @@ export interface Milestone {
 }
 
 /**
- * When a limit frees up, if nothing more is logged: the next moment there's more room than now (the
- * first room at all when there's none), half of the limit, and all of it. While an entry spread over
- * a period is already draining out of the window, there's a little more room every moment, so the
- * first is instead when there's room for `amount` (if given). Shown while `amount` (or with none,
- * what's logged already) doesn't fit now, else empty. Only those still ahead, soonest first; one
- * that lands at the same moment as an earlier one is left out. The first is labelled with all the
- * room there is then, which can be a lot when an entry aging out all at once frees it up together.
+ * When a limit frees up, if nothing more is logged: the next time an entry ages out of the window and
+ * leaves more room than now (the first room at all when there's none), or sooner when there's room
+ * for `amount` (as an entry spread over a period drains out), half of the limit, and all of it. Shown
+ * while `amount` (or with none, what's logged already) doesn't fit now, else empty. Only those still
+ * ahead, soonest first; one that lands at the same moment as an earlier one is left out. The first is
+ * labelled with all the room there is then, which can be a lot when an entry aging out all at once
+ * frees it up together.
  */
 export function limitMilestones(events: UsageEvent[], limit: Limit, now: number, amount: number | null): Milestone[] {
   if (limitStatus(events, limit, now, amount ?? 0)?.state !== "over") return [];
-  const more = freeingNow(events, limit, now) ? amount : roundAmount(roomUnder(events, limit, now, 0) + MIN_AMOUNT);
-  const next = more === null ? null : whenTotalAtMost(events, limit, now, limit.value - more);
+  const span = windowMs(limit);
+  const roomNow = roomUnder(events, limit, now, 0);
+  const steps = events.filter((e) => !isSpan(e) && e.ts + span + 1 > now).map((e) => e.ts + span + 1).sort((a, b) => a - b);
+  const step = steps.find((t) => roomUnder(events, limit, t, 0) > roomNow) ?? null;
+  const fits = amount === null || amount > limit.value ? null : amount;
+  const fitsAt = fits === null ? null : whenTotalAtMost(events, limit, now, limit.value - fits);
+  const next = fitsAt !== null && (step === null || fitsAt < step) ? fitsAt : step;
+  const atLeast = next !== null && next === fitsAt ? fits! : 0;
   const candidates = [
-    { label: `Room for ${formatAmount(next === null ? 0 : roomUnder(events, limit, next, more!))}`, at: next },
+    { label: `Room for ${formatAmount(next === null ? 0 : roomUnder(events, limit, next, atLeast))}`, at: next },
     { label: "Half reset", at: whenTotalAtMost(events, limit, now, limit.value / 2) },
     { label: "Full reset", at: whenTotalAtMost(events, limit, now, 0) },
   ];
   const ahead = candidates.filter((m): m is Milestone => m.at !== null && m.at > now).sort((a, b) => a.at - b.at);
   return ahead.filter((m, i) => i === 0 || m.at !== ahead[i - 1].at);
-}
-
-/** Whether more is leaving a limit's window than coming into it right now, so its room is growing steadily. */
-function freeingNow(events: UsageEvent[], limit: Limit, now: number): boolean {
-  const span = windowMs(limit);
-  let rate = 0;
-  for (const event of events) {
-    if (!isSpan(event)) continue;
-    const r = event.amount / (event.ts - event.start);
-    if (event.start + span < now && now < event.ts + span) rate += r;
-    if (event.start <= now && now < event.ts) rate -= r;
-  }
-  return roundAmount(rate * HOUR_MS) > 0;
 }
 
 /** The room under a limit at `at`, rounded down to what can be shown, and never under `atLeast` (float noise). */

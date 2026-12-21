@@ -382,6 +382,20 @@ describe("limitMilestones", () => {
     expect(first.label).toBe("Room for 1");
     expect(first.at).toBe(now + 1.5 * HOUR);
     expect(limitMilestones(draining, limit, now, null)).toEqual([]);
+    expect(limitMilestones(draining, limit, now, 5).map((m) => m.label)).toEqual(["Half reset", "Room for 4"]);
+    expect(limitMilestones(draining, limit, now, 5)[1].at).toBe(now + 22 * HOUR + 1);
+  });
+
+  it("counts down to room for the amount when an entry spread over a period starts draining out first", () => {
+    const soon = [span(now - 23.5 * HOUR, now - 22 * HOUR, 2), ev(now - 2 * HOUR), ev(now - HOUR)];
+    const first = limitMilestones(soon, limit, now, 1)[0];
+    expect(first.label).toBe("Room for 1");
+    expect(first.at).toBe(now + 1.25 * HOUR);
+    expect(limitMilestones(soon, limit, now, 3)).toEqual([
+      { label: "Half reset", at: now + 2 * HOUR },
+      { label: "Room for 3", at: now + 22 * HOUR + 1 },
+      { label: "Full reset", at: now + 23 * HOUR + 1 },
+    ]);
   });
 
   it("shows all the room there is then, not just the smallest bit more", () => {
