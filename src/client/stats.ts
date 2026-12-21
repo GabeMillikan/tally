@@ -413,7 +413,6 @@ export interface Milestone {
  */
 export function limitMilestones(events: UsageEvent[], limit: Limit, now: number, amount: number | null): Milestone[] {
   if (limitStatus(events, limit, now, amount ?? 0)?.state !== "over") return [];
-  // The room shown now, rounded down to what can be shown: the next room is the smallest amount more.
   const roomNow = Math.max(0, roomUnder(events, limit, now, 0));
   const more = roundAmount(roomNow + MIN_AMOUNT);
   const next = whenTotalAtMost(events, limit, now, limit.value - more);

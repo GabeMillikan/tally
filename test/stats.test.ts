@@ -372,9 +372,7 @@ describe("limitMilestones", () => {
   });
 
   it("with some room already, counts down to when there's more", () => {
-    // 0.5 is free now, too little for 1: the next room is when the 8am entry leaves, with 1.5 free.
     expect(limitMilestones(events, { ...limit, value: 4.5 }, now, 1)[0]).toEqual({ label: "Room for 1.500", at: at(2026, 12, 3, 8) + 1 });
-    // Even when that's still too little for the amount.
     expect(limitMilestones(events, { ...limit, value: 4.5 }, now, 2)[0]).toEqual({ label: "Room for 1.500", at: at(2026, 12, 3, 8) + 1 });
   });
 
