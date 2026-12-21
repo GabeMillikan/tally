@@ -391,6 +391,10 @@ describe("limitMilestones", () => {
     const first = limitMilestones(soon, limit, now, 1)[0];
     expect(first.label).toBe("Room for 1");
     expect(first.at).toBe(now + 1.25 * HOUR);
+    const over = [span(now - 23 * HOUR, now - HOUR, 5)];
+    expect(limitMilestones(over, limit, now, null)[0].label).toBe("Room for 0.001");
+    expect(limitMilestones(over, limit, now, 5)[0].at).toBe(limitMilestones(over, limit, now, null)[0].at);
+    expect(limitMilestones(over, limit, now, 1)[0]).toEqual({ label: "Room for 1", at: now + 9.8 * HOUR });
     expect(limitMilestones(soon, limit, now, 3)).toEqual([
       { label: "Half reset", at: now + 2 * HOUR },
       { label: "Room for 3", at: now + 22 * HOUR + 1 },

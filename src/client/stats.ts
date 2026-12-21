@@ -405,8 +405,9 @@ export interface Milestone {
 
 /**
  * When a limit frees up, if nothing more is logged: the next time an entry ages out of the window and
- * leaves more room than now (the first room at all when there's none), or sooner when there's room
- * for `amount` (as an entry spread over a period drains out), half of the limit, and all of it. Shown
+ * leaves more room than now (the first room at all when there's none), or sooner when an entry
+ * spread over a period drains out enough to make room for `amount` (with no `amount`, or one over the
+ * limit, any room at all when there's none), half of the limit, and all of it. Shown
  * while `amount` (or with none, what's logged already) doesn't fit now, else empty. Only those still
  * ahead, soonest first; one that lands at the same moment as an earlier one is left out. The first is
  * labelled with all the room there is then, which can be a lot when an entry aging out all at once
@@ -418,7 +419,7 @@ export function limitMilestones(events: UsageEvent[], limit: Limit, now: number,
   const roomNow = roomUnder(events, limit, now, 0);
   const steps = events.filter((e) => !isSpan(e) && e.ts + span + 1 > now).map((e) => e.ts + span + 1).sort((a, b) => a - b);
   const step = steps.find((t) => roomUnder(events, limit, t, 0) > roomNow) ?? null;
-  const fits = amount === null || amount > limit.value ? null : amount;
+  const fits = amount !== null && amount <= limit.value ? amount : roomNow === 0 ? MIN_AMOUNT : null;
   const fitsAt = fits === null ? null : whenTotalAtMost(events, limit, now, limit.value - fits);
   const next = fitsAt !== null && (step === null || fitsAt < step) ? fitsAt : step;
   const atLeast = next !== null && next === fitsAt ? fits! : 0;
