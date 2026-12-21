@@ -376,6 +376,14 @@ describe("limitMilestones", () => {
     expect(limitMilestones(events, { ...limit, value: 4.5 }, now, 2)[0]).toEqual({ label: "Room for 1.500", at: at(2026, 12, 3, 8) + 1 });
   });
 
+  it("while an entry spread over a period drains out, counts down to room for the amount instead", () => {
+    const draining = [span(now - 25 * HOUR, now - 20 * HOUR, 3), ev(now - 2 * HOUR, 1.5)];
+    const first = limitMilestones(draining, limit, now, 1)[0];
+    expect(first.label).toBe("Room for 1");
+    expect(first.at).toBe(now + 1.5 * HOUR);
+    expect(limitMilestones(draining, limit, now, null)).toEqual([]);
+  });
+
   it("shows all the room there is then, not just the smallest bit more", () => {
     // 2 logged at 8am drops out all at once: room for 2 then.
     const big = [ev(at(2026, 12, 2, 8), 2), ev(at(2026, 12, 2, 9)), ev(at(2026, 12, 2, 10)), ev(at(2026, 12, 2, 11))];
