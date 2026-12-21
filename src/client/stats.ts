@@ -404,17 +404,21 @@ export interface Milestone {
 }
 
 /**
- * When a limit frees up, if nothing more is logged: room for `amount` (if given), half of the limit,
- * and all of it. Only those still ahead, soonest first; one that lands at the same moment as an
- * earlier one is left out. Empty if `amount` (or with none, what's logged already) fits now. The
- * first is labelled with all the room there is then, which can be more than `amount` when an entry
- * aging out all at once frees up a lot together.
+ * When a limit frees up, if nothing more is logged: the next moment there's more room than now (the
+ * first room at all when there's none), half of the limit, and all of it. Shown while `amount` (or
+ * with none, what's logged already) doesn't fit now, else empty. Only those still ahead, soonest
+ * first; one that lands at the same moment as an earlier one is left out. The first is labelled with
+ * all the room there is then, which can be a lot when an entry aging out all at once frees it up
+ * together.
  */
 export function limitMilestones(events: UsageEvent[], limit: Limit, now: number, amount: number | null): Milestone[] {
   if (limitStatus(events, limit, now, amount ?? 0)?.state !== "over") return [];
-  const fits = amount === null ? null : whenTotalAtMost(events, limit, now, limit.value - amount);
+  // The room shown now, rounded down to what can be shown: the next room is the smallest amount more.
+  const roomNow = Math.max(0, roomUnder(events, limit, now, 0));
+  const more = roundAmount(roomNow + MIN_AMOUNT);
+  const next = whenTotalAtMost(events, limit, now, limit.value - more);
   const candidates = [
-    { label: `Room for ${formatAmount(fits === null ? 0 : roomUnder(events, limit, fits, amount!))}`, at: fits },
+    { label: `Room for ${formatAmount(next === null ? 0 : roomUnder(events, limit, next, more))}`, at: next },
     { label: "Half reset", at: whenTotalAtMost(events, limit, now, limit.value / 2) },
     { label: "Full reset", at: whenTotalAtMost(events, limit, now, 0) },
   ];

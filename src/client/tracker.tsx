@@ -124,7 +124,7 @@ function LogTab({ tracker, events }: { tracker: WithId<Tracker>; events: UsageEv
   const change = valid ? crossings(tracker, events, events, { type: "event", trackerId: tracker.id, ts: nowMs, amount }, nowMs) : null;
   const wouldCross = !!change?.crossed;
   const wouldMeet = !wouldCross && !!change?.met;
-  // For each limit with no room for the amount, how long until there is (and until it's half and fully free).
+  // For each limit with no room for the amount, how long until more room opens up (and until it's half and fully free).
   const limitTimers = limits.map((limit) => limitMilestones(events, limit, nowMs, valid ? amount : null));
   // For each goal that's met, when it won't be if nothing more is logged.
   const goalTimers = goals.map((goal) => goalMilestones(events, goal, nowMs));

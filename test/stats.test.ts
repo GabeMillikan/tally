@@ -360,29 +360,36 @@ describe("limitMilestones", () => {
   const now = at(2026, 12, 2, 18);
   const events = [ev(at(2026, 12, 2, 8)), ev(at(2026, 12, 2, 9)), ev(at(2026, 12, 2, 10)), ev(at(2026, 12, 2, 11))];
 
-  it("counts down to room for the amount, half the limit, and all of it", () => {
+  it("counts down to the next room, half the limit, and all of it", () => {
     expect(limitMilestones(events, limit, now, 1)).toEqual([
       { label: "Room for 1", at: at(2026, 12, 3, 8) + 1 },
       { label: "Half reset", at: at(2026, 12, 3, 9) + 1 },
       { label: "Full reset", at: at(2026, 12, 3, 11) + 1 },
     ]);
-    // Room for 3 comes after half the limit is free; one landing with another is dropped.
-    expect(limitMilestones(events, limit, now, 3).map((m) => m.label)).toEqual(["Half reset", "Room for 3", "Full reset"]);
-    expect(limitMilestones(events, limit, now, 2).map((m) => m.label)).toEqual(["Room for 2", "Full reset"]);
+    // The first room comes at the same time whatever the amount: it doesn't wait for room for all of it.
+    expect(limitMilestones(events, limit, now, 3).map((m) => m.label)).toEqual(["Room for 1", "Half reset", "Full reset"]);
+    expect(limitMilestones(events, limit, now, 2)[0]).toEqual({ label: "Room for 1", at: at(2026, 12, 3, 8) + 1 });
   });
 
-  it("shows all the room there is when the amount fits, not just the amount", () => {
-    // 2 logged at 8am drops out all at once: typing 1 still shows room for 2 then.
+  it("with some room already, counts down to when there's more", () => {
+    // 0.5 is free now, too little for 1: the next room is when the 8am entry leaves, with 1.5 free.
+    expect(limitMilestones(events, { ...limit, value: 4.5 }, now, 1)[0]).toEqual({ label: "Room for 1.500", at: at(2026, 12, 3, 8) + 1 });
+    // Even when that's still too little for the amount.
+    expect(limitMilestones(events, { ...limit, value: 4.5 }, now, 2)[0]).toEqual({ label: "Room for 1.500", at: at(2026, 12, 3, 8) + 1 });
+  });
+
+  it("shows all the room there is then, not just the smallest bit more", () => {
+    // 2 logged at 8am drops out all at once: room for 2 then.
     const big = [ev(at(2026, 12, 2, 8), 2), ev(at(2026, 12, 2, 9)), ev(at(2026, 12, 2, 10)), ev(at(2026, 12, 2, 11))];
     expect(limitMilestones(big, { ...limit, value: 5 }, now, 1)[0]).toEqual({ label: "Room for 2", at: at(2026, 12, 3, 8) + 1 });
     expect(limitMilestones(big, { ...limit, value: 5 }, now, 0.5)[0].label).toBe("Room for 2");
   });
 
-  it("is empty when the amount fits now, and skips room for more than the limit", () => {
+  it("is empty when the amount fits now", () => {
     expect(limitMilestones(events.slice(1), limit, now, 1)).toEqual([]);
-    expect(limitMilestones(events, limit, now, 5).map((m) => m.label)).toEqual(["Half reset", "Full reset"]);
+    expect(limitMilestones(events, limit, now, 5).map((m) => m.label)).toEqual(["Room for 1", "Half reset", "Full reset"]);
     expect(limitMilestones(events, limit, now, null)).toEqual([]); // At the limit, not over it
-    expect(limitMilestones(events, { ...limit, value: 3 }, now, null).map((m) => m.label)).toEqual(["Half reset", "Full reset"]);
+    expect(limitMilestones(events, { ...limit, value: 3 }, now, null).map((m) => m.label)).toEqual(["Room for 1", "Half reset", "Full reset"]);
   });
 });
 
